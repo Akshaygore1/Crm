@@ -46,6 +46,7 @@
     "@repo/tsconfig": "workspace:*",
     "@tailwindcss/vite": "^4.1.18",
     "@types/react": "^18.2.48",
+    "@types/react-big-calendar": "^1.16.3",
     "@types/react-dom": "^18.2.18",
     "@vitejs/plugin-react": "^4.2.1",
     "tailwindcss": "^4.1.18",

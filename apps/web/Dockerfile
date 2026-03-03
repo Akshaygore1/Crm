@@ -8,21 +8,24 @@ WORKDIR /app
 
 # Copy workspace config
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+
+# Copy all packages first (workspace dependencies)
 COPY packages ./packages
+
+# Copy the web app
 COPY apps/web ./apps/web
 
-# Install dependencies
+# Install dependencies - this will link workspace packages
 RUN pnpm install --frozen-lockfile
 
 # Build args for environment variables at build time
-ARG VITE_API_URL=http://localhost:3001
+ARG VITE_API_URL=/api
 
 # Set environment variables for build
 ENV VITE_API_URL=$VITE_API_URL
 
-# Build the web app
-WORKDIR /app/apps/web
-RUN pnpm build
+# Build the web app from root (to respect workspace structure)
+RUN pnpm --filter web build
 
 # Production stage - use nginx to serve static files
 FROM nginx:alpine AS production
