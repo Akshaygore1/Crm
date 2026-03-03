@@ -3,6 +3,7 @@
 #######################################
 # Healthcare CRM - VPS Setup Script
 # Run this on a fresh Ubuntu/Debian VPS
+# For already cloned projects
 #######################################
 
 set -e
@@ -20,8 +21,6 @@ error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 #######################################
 # Configuration - EDIT THESE VALUES
 #######################################
-REPO_URL="${REPO_URL:-}"
-DOMAIN="${DOMAIN:-}"
 DB_USER="${DB_USER:-crm_user}"
 DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -base64 32)}"
 DB_NAME="${DB_NAME:-crm_db}"
@@ -37,17 +36,9 @@ if [ "$EUID" -ne 0 ]; then
     error "Please run as root: sudo bash setup-vps.sh"
 fi
 
-# Prompt for required values if not set
-if [ -z "$REPO_URL" ]; then
-    read -p "Enter your Git repository URL: " REPO_URL
-    [ -z "$REPO_URL" ] && error "Repository URL is required"
-fi
-
-if [ -z "$DOMAIN" ]; then
-    read -p "Enter your domain (or server IP): " DOMAIN
-    [ -z "$DOMAIN" ] && DOMAIN=$(curl -s ifconfig.me)
-    log "Using domain/IP: $DOMAIN"
-fi
+# Get VPS IP
+VPS_IP=$(curl -s ifconfig.me)
+log "VPS IP: $VPS_IP"
 
 #######################################
 # System Setup
@@ -123,18 +114,16 @@ systemctl enable fail2ban
 systemctl start fail2ban
 
 #######################################
-# Clone Repository
+# Project Directory Setup
 #######################################
-APP_DIR="/opt/healthcare-crm"
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [ -d "$APP_DIR" ]; then
-    log "Updating existing repository..."
-    cd "$APP_DIR"
-    git pull
-else
-    log "Cloning repository..."
-    git clone "$REPO_URL" "$APP_DIR"
-    cd "$APP_DIR"
+log "Using project directory: $APP_DIR"
+cd "$APP_DIR"
+
+# Verify docker-compose.prod.yml exists
+if [ ! -f "$APP_DIR/docker-compose.prod.yml" ]; then
+    error "docker-compose.prod.yml not found in $APP_DIR"
 fi
 
 #######################################
@@ -149,7 +138,7 @@ DB_NAME=$DB_NAME
 
 # API
 JWT_SECRET=$JWT_SECRET
-CORS_ORIGIN=http://$DOMAIN
+CORS_ORIGIN=http://$VPS_IP
 
 # Frontend
 VITE_API_URL=/api
@@ -194,8 +183,8 @@ echo "========================================"
 echo -e "${GREEN}Healthcare CRM Setup Complete!${NC}"
 echo "========================================"
 echo ""
-echo "Application URL: http://$DOMAIN"
-echo "API Health Check: http://$DOMAIN/health"
+echo "Application URL: http://$VPS_IP"
+echo "API Health Check: http://$VPS_IP/health"
 echo ""
 echo "Database Credentials (save these!):"
 echo "  User: $DB_USER"
@@ -209,6 +198,6 @@ echo "Useful commands:"
 echo "  View logs:     cd $APP_DIR && docker compose -f docker-compose.prod.yml logs -f"
 echo "  Restart:       cd $APP_DIR && docker compose -f docker-compose.prod.yml restart"
 echo "  Stop:          cd $APP_DIR && docker compose -f docker-compose.prod.yml down"
-echo "  Update:        cd $APP_DIR && git pull && docker compose -f docker-compose.prod.yml up -d --build"
+echo "  Rebuild:       cd $APP_DIR && docker compose -f docker-compose.prod.yml up -d --build"
 echo ""
 echo "========================================"
