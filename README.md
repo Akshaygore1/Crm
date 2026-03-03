@@ -470,19 +470,57 @@ VITE_API_URL=http://localhost:3001/api
 
 ## 🚢 Production Deployment
 
-### Build for Production
+### VPS Deployment (Recommended)
+
+Deploy to your own VPS with Docker in minutes:
+
+```bash
+# On your VPS (Ubuntu/Debian)
+git clone git@gitlab.com:Akshaygore2301/crm.git healthcare-crm
+cd healthcare-crm
+sudo bash setup-vps.sh
+```
+
+**📚 Comprehensive Guides:**
+
+- **[DEPLOYMENT.md](./DEPLOYMENT.md)** - Complete VPS deployment guide with troubleshooting
+- **[DEPLOYMENT-CHECKLIST.md](./DEPLOYMENT-CHECKLIST.md)** - Step-by-step deployment checklist
+- **[verify-deployment.sh](./verify-deployment.sh)** - Automated deployment verification
+
+**What you get:**
+
+- ✅ Complete Docker setup (PostgreSQL, API, Web, Nginx)
+- ✅ Automated SSL/TLS ready configuration
+- ✅ Database migrations auto-run
+- ✅ Firewall & security (fail2ban)
+- ✅ Production-optimized builds
+- ✅ Auto-generated secure credentials
+
+**Requirements:**
+
+- Ubuntu 20.04/22.04 or Debian 10/11
+- Minimum 2GB RAM, 1-2 CPU cores
+- Root/sudo access
+
+**Cost:** ~$5-12/month (Hetzner, DigitalOcean, Vultr, etc.)
+
+---
+
+### Alternative Deployments
+
+#### Manual Build for Production
 
 ```bash
 pnpm build
 ```
 
-### Backend Deployment
+#### Backend Only
 
 1. Set production environment variables
 2. Run migrations: `pnpm --filter api migrate:up`
 3. Start server: `pnpm --filter api start`
 
-### Frontend Deployment
+#### Frontend Only
 
 1. Build: `pnpm --filter web build`
 2. Deploy `apps/web/dist` to static hosting (Vercel, Netlify, etc.)

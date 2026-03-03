@@ -170,6 +170,19 @@ else
 fi
 
 #######################################
+# Run Database Migrations
+#######################################
+log "Running database migrations..."
+sleep 5  # Give DB a bit more time to be fully ready
+
+# Run migrations inside the API container
+if docker exec healthcare-crm-api pnpm migrate:up; then
+    log "Database migrations completed successfully"
+else
+    warn "Migration failed. You may need to run manually: docker exec healthcare-crm-api pnpm migrate:up"
+fi
+
+#######################################
 # Cleanup
 #######################################
 log "Cleaning up unused Docker resources..."
@@ -195,9 +208,17 @@ echo "JWT Secret (save this!):"
 echo "  $JWT_SECRET"
 echo ""
 echo "Useful commands:"
-echo "  View logs:     cd $APP_DIR && docker compose -f docker-compose.prod.yml logs -f"
-echo "  Restart:       cd $APP_DIR && docker compose -f docker-compose.prod.yml restart"
-echo "  Stop:          cd $APP_DIR && docker compose -f docker-compose.prod.yml down"
-echo "  Rebuild:       cd $APP_DIR && docker compose -f docker-compose.prod.yml up -d --build"
+echo "  View logs:        cd $APP_DIR && docker compose -f docker-compose.prod.yml logs -f"
+echo "  View API logs:    docker logs healthcare-crm-api -f"
+echo "  Restart:          cd $APP_DIR && docker compose -f docker-compose.prod.yml restart"
+echo "  Stop:             cd $APP_DIR && docker compose -f docker-compose.prod.yml down"
+echo "  Rebuild:          cd $APP_DIR && docker compose -f docker-compose.prod.yml up -d --build"
+echo "  Run migrations:   docker exec healthcare-crm-api pnpm migrate:up"
+echo "  Database backup:  docker exec healthcare-crm-db pg_dump -U $DB_USER $DB_NAME > backup.sql"
+echo ""
+echo "Next steps:"
+echo "  1. Register first user:  curl -X POST http://$VPS_IP/api/auth/register -H 'Content-Type: application/json' -d '{\"email\":\"admin@example.com\",\"password\":\"SecurePass123\",\"name\":\"Admin\",\"role\":\"admin\"}'"
+echo "  2. Configure domain (optional)"
+echo "  3. Set up SSL certificate (optional)"
 echo ""
 echo "========================================"
