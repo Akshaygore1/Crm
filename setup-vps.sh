@@ -22,9 +22,10 @@ error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 # Configuration - EDIT THESE VALUES
 #######################################
 DB_USER="${DB_USER:-crm_user}"
-DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -base64 32)}"
+DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 32)}"
 DB_NAME="${DB_NAME:-crm_db}"
-JWT_SECRET="${JWT_SECRET:-$(openssl rand -base64 64)}"
+JWT_SECRET="${JWT_SECRET:-$(openssl rand -hex 32)}"
+JWT_REFRESH_SECRET="${JWT_REFRESH_SECRET:-$(openssl rand -hex 32)}"
 
 #######################################
 # Pre-flight checks
@@ -138,6 +139,7 @@ DB_NAME=$DB_NAME
 
 # API
 JWT_SECRET=$JWT_SECRET
+JWT_REFRESH_SECRET=$JWT_REFRESH_SECRET
 CORS_ORIGIN=http://$VPS_IP
 
 # Frontend
@@ -204,8 +206,9 @@ echo "  User: $DB_USER"
 echo "  Password: $DB_PASSWORD"
 echo "  Database: $DB_NAME"
 echo ""
-echo "JWT Secret (save this!):"
-echo "  $JWT_SECRET"
+echo "JWT Secrets (save these!):"
+echo "  JWT_SECRET: $JWT_SECRET"
+echo "  JWT_REFRESH_SECRET: $JWT_REFRESH_SECRET"
 echo ""
 echo "Useful commands:"
 echo "  View logs:        cd $APP_DIR && docker compose -f docker-compose.prod.yml logs -f"
