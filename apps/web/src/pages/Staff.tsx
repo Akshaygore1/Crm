@@ -76,6 +76,7 @@ export const Staff = () => {
   } = useUsers({
     role: roleFilter !== "all" ? roleFilter : undefined,
     search: searchQuery || undefined,
+    isActive: true, // Only show active staff members
   });
 
   const { data: departmentsResponse } = useDepartments();

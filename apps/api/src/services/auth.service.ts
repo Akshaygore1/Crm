@@ -53,13 +53,17 @@ export class AuthService {
   }
 
   async login(loginData: LoginDTO): Promise<AuthResponse> {
+    console.log("[DEBUG] Login attempt for:", loginData.email);
     const user = await this.userRepository.findByEmail(loginData.email);
 
     if (!user) {
+      console.log("[DEBUG] User not found:", loginData.email);
       throw new UnauthorizedError("Invalid credentials");
     }
 
+    console.log("[DEBUG] User found, comparing password");
     const isValid = await bcrypt.compare(loginData.password, user.password);
+    console.log("[DEBUG] Password valid:", isValid);
 
     if (!isValid) {
       throw new UnauthorizedError("Invalid credentials");

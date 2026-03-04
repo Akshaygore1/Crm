@@ -649,4 +649,4 @@ Your Healthcare CRM is now live! Consider:
 
 **🏥 Healthcare CRM - Built for medical professionals**
 
-For local development, see [SETUP.md](./SETUP.md)
+For local development setup, see the "Quick Start" section in [README.md](./README.md)

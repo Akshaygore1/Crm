@@ -1,28 +1,6 @@
 version: "3.8"
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: healthcare-crm-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${DB_USER:-crm_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-crm_password}
-      POSTGRES_DB: ${DB_NAME:-crm_db}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U ${DB_USER:-crm_user} -d ${DB_NAME:-crm_db}",
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - crm-network
-
   api:
     build:
       context: .
@@ -32,13 +10,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3001
-      DATABASE_URL: postgres://${DB_USER:-crm_user}:${DB_PASSWORD:-crm_password}@postgres:5432/${DB_NAME:-crm_db}
+      DATABASE_URL: ${DATABASE_URL}
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-me-refresh-secret}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
-    depends_on:
-      postgres:
-        condition: service_healthy
     networks:
       - crm-network
 
@@ -69,9 +44,6 @@ services:
       - web
     networks:
       - crm-network
-
-volumes:
-  postgres_data:
 
 networks:
   crm-network:

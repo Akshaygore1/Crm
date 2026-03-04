@@ -1,5 +1,8 @@
-import { Pool } from "pg";
+import { eq, and, ilike, or, desc, count, sql } from "drizzle-orm";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { CreateUserDTO, UpdateUserDTO, UserRole } from "@repo/types";
+import { users } from "../db/schema";
+import type * as schema from "../db/schema";
 
 export interface UserEntity {
   id: string;
@@ -18,38 +21,45 @@ export interface UserEntity {
 }
 
 export class UserRepository {
-  constructor(private db: Pool) {}
+  constructor(private db: PostgresJsDatabase<typeof schema>) {}
 
   async create(
     userData: CreateUserDTO & { password: string }
   ): Promise<UserEntity> {
-    const query = `
-      INSERT INTO users (email, password, name, role, department_id, phone, specialization)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      RETURNING *
-    `;
-    const { rows } = await this.db.query(query, [
-      userData.email,
-      userData.password,
-      userData.name,
-      userData.role,
-      userData.departmentId || null,
-      userData.phone || null,
-      userData.specialization || null,
-    ]);
-    return rows[0];
+    const [user] = await this.db
+      .insert(users)
+      .values({
+        email: userData.email,
+        password: userData.password,
+        name: userData.name,
+        role: userData.role,
+        departmentId: userData.departmentId || null,
+        phone: userData.phone || null,
+        specialization: userData.specialization || null,
+      })
+      .returning();
+
+    return this.mapToEntity(user);
   }
 
   async findById(id: string): Promise<UserEntity | null> {
-    const query = "SELECT * FROM users WHERE id = $1";
-    const { rows } = await this.db.query(query, [id]);
-    return rows[0] || null;
+    const [user] = await this.db
+      .select()
+      .from(users)
+      .where(eq(users.id, id))
+      .limit(1);
+
+    return user ? this.mapToEntity(user) : null;
   }
 
   async findByEmail(email: string): Promise<UserEntity | null> {
-    const query = "SELECT * FROM users WHERE email = $1";
-    const { rows } = await this.db.query(query, [email]);
-    return rows[0] || null;
+    const [user] = await this.db
+      .select()
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
+    return user ? this.mapToEntity(user) : null;
   }
 
   async findAll(
@@ -60,116 +70,107 @@ export class UserRepository {
     departmentId?: string,
     isActive?: boolean
   ): Promise<{ users: UserEntity[]; total: number }> {
-    let query = "SELECT * FROM users WHERE 1=1";
-    let countQuery = "SELECT COUNT(*) FROM users WHERE 1=1";
-    const params: any[] = [];
-    let paramIndex = 1;
+    const conditions = [];
 
     if (search) {
-      query += ` AND (name ILIKE $${paramIndex} OR email ILIKE $${paramIndex})`;
-      countQuery += ` AND (name ILIKE $${paramIndex} OR email ILIKE $${paramIndex})`;
-      params.push(`%${search}%`);
-      paramIndex++;
+      conditions.push(
+        or(ilike(users.name, `%${search}%`), ilike(users.email, `%${search}%`))
+      );
     }
 
     if (role) {
-      query += ` AND role = $${paramIndex}`;
-      countQuery += ` AND role = $${paramIndex}`;
-      params.push(role);
-      paramIndex++;
+      conditions.push(eq(users.role, role));
     }
 
     if (departmentId) {
-      query += ` AND department_id = $${paramIndex}`;
-      countQuery += ` AND department_id = $${paramIndex}`;
-      params.push(departmentId);
-      paramIndex++;
+      conditions.push(eq(users.departmentId, departmentId));
     }
 
     if (isActive !== undefined) {
-      query += ` AND is_active = $${paramIndex}`;
-      countQuery += ` AND is_active = $${paramIndex}`;
-      params.push(isActive);
-      paramIndex++;
+      conditions.push(eq(users.isActive, isActive));
     }
 
-    const offset = (page - 1) * limit;
-    query += ` ORDER BY created_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
-    params.push(limit, offset);
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const [usersResult, countResult] = await Promise.all([
-      this.db.query(query, params),
-      this.db.query(countQuery, params.slice(0, -2)),
+    const offset = (page - 1) * limit;
+
+    const [usersList, [{ value: total }]] = await Promise.all([
+      this.db
+        .select()
+        .from(users)
+        .where(whereClause)
+        .orderBy(desc(users.createdAt))
+        .limit(limit)
+        .offset(offset),
+      this.db.select({ value: count() }).from(users).where(whereClause),
     ]);
 
     return {
-      users: usersResult.rows,
-      total: parseInt(countResult.rows[0].count, 10),
+      users: usersList.map((u) => this.mapToEntity(u)),
+      total: Number(total),
     };
   }
 
   async update(id: string, updates: UpdateUserDTO): Promise<UserEntity | null> {
-    const fields: string[] = [];
-    const values: any[] = [];
-    let paramIndex = 1;
+    const updateData: Record<string, any> = {};
 
-    if (updates.name !== undefined) {
-      fields.push(`name = $${paramIndex++}`);
-      values.push(updates.name);
-    }
-    if (updates.role !== undefined) {
-      fields.push(`role = $${paramIndex++}`);
-      values.push(updates.role);
-    }
-    if (updates.departmentId !== undefined) {
-      fields.push(`department_id = $${paramIndex++}`);
-      values.push(updates.departmentId);
-    }
-    if (updates.phone !== undefined) {
-      fields.push(`phone = $${paramIndex++}`);
-      values.push(updates.phone);
-    }
-    if (updates.specialization !== undefined) {
-      fields.push(`specialization = $${paramIndex++}`);
-      values.push(updates.specialization);
-    }
-    if (updates.permissions !== undefined) {
-      fields.push(`permissions = $${paramIndex++}`);
-      values.push(JSON.stringify(updates.permissions));
-    }
-    if (updates.isActive !== undefined) {
-      fields.push(`is_active = $${paramIndex++}`);
-      values.push(updates.isActive);
-    }
+    if (updates.name !== undefined) updateData.name = updates.name;
+    if (updates.role !== undefined) updateData.role = updates.role;
+    if (updates.departmentId !== undefined)
+      updateData.departmentId = updates.departmentId;
+    if (updates.phone !== undefined) updateData.phone = updates.phone;
+    if (updates.specialization !== undefined)
+      updateData.specialization = updates.specialization;
+    if (updates.permissions !== undefined)
+      updateData.permissions = updates.permissions;
+    if (updates.isActive !== undefined) updateData.isActive = updates.isActive;
 
-    if (fields.length === 0) return this.findById(id);
+    if (Object.keys(updateData).length === 0) return this.findById(id);
 
-    fields.push(`updated_at = CURRENT_TIMESTAMP`);
-    values.push(id);
+    updateData.updatedAt = sql`CURRENT_TIMESTAMP`;
 
-    const query = `
-      UPDATE users 
-      SET ${fields.join(", ")}
-      WHERE id = $${paramIndex}
-      RETURNING *
-    `;
+    const [updated] = await this.db
+      .update(users)
+      .set(updateData)
+      .where(eq(users.id, id))
+      .returning();
 
-    const { rows } = await this.db.query(query, values);
-    return rows[0] || null;
+    return updated ? this.mapToEntity(updated) : null;
   }
 
   async updateLastLogin(id: string): Promise<void> {
-    await this.db.query(
-      "UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = $1",
-      [id]
-    );
+    await this.db
+      .update(users)
+      .set({ lastLoginAt: sql`CURRENT_TIMESTAMP` })
+      .where(eq(users.id, id));
   }
 
   async delete(id: string): Promise<boolean> {
-    const { rowCount } = await this.db.query(
-      "DELETE FROM users WHERE id = $1",
-      [id]
-    );
-    return (rowCount ?? 0) > 0;
+    // Soft delete: mark user as inactive instead of actually deleting
+    // This prevents foreign key constraint violations
+    const result = await this.db
+      .update(users)
+      .set({ isActive: false, updatedAt: sql`CURRENT_TIMESTAMP` })
+      .where(eq(users.id, id));
+    return result.count > 0;
+  }
+
+  // Helper method to map database result to entity with snake_case fields
+  private mapToEntity(user: typeof users.$inferSelect): UserEntity {
+    return {
+      id: user.id,
+      email: user.email,
+      password: user.password,
+      name: user.name,
+      role: user.role,
+      department_id: user.departmentId,
+      phone: user.phone,
+      specialization: user.specialization,
+      permissions: user.permissions as Record<string, any> | null,
+      is_active: user.isActive ?? true,
+      last_login_at: user.lastLoginAt,
+      created_at: user.createdAt!,
+      updated_at: user.updatedAt!,
+    };
   }
 }

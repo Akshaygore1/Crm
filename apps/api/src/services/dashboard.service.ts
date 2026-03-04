@@ -1,4 +1,5 @@
-import { Pool } from "pg";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
 import type {
   DashboardStats,
   RevenueChartData,
@@ -8,11 +9,15 @@ import type {
 } from "@repo/types";
 
 export class DashboardService {
-  constructor(private db: Pool) {}
+  constructor(private database: typeof db) {}
 
   async getStats(): Promise<DashboardStats> {
-    // Get patient stats
-    const patientStatsQuery = `
+    // Get patient stats using raw SQL for complex FILTER clauses
+    const patientStatsResult = await this.database.execute<{
+      total: string;
+      this_month: string;
+      last_month: string;
+    }>(sql`
       SELECT 
         COUNT(*) as total,
         COUNT(*) FILTER (WHERE EXTRACT(MONTH FROM created_at) = EXTRACT(MONTH FROM CURRENT_DATE)
@@ -20,20 +25,30 @@ export class DashboardService {
         COUNT(*) FILTER (WHERE EXTRACT(MONTH FROM created_at) = EXTRACT(MONTH FROM CURRENT_DATE - INTERVAL '1 month')
                          AND EXTRACT(YEAR FROM created_at) = EXTRACT(YEAR FROM CURRENT_DATE - INTERVAL '1 month')) as last_month
       FROM patients WHERE is_active = true OR is_active IS NULL
-    `;
+    `);
 
     // Get appointment stats
-    const appointmentStatsQuery = `
+    const appointmentStatsResult = await this.database.execute<{
+      today: string;
+      upcoming: string;
+      this_week: string;
+    }>(sql`
       SELECT 
         COUNT(*) FILTER (WHERE appointment_date = CURRENT_DATE AND status != 'cancelled') as today,
         COUNT(*) FILTER (WHERE appointment_date > CURRENT_DATE AND status = 'scheduled') as upcoming,
         COUNT(*) FILTER (WHERE appointment_date >= DATE_TRUNC('week', CURRENT_DATE) 
                          AND appointment_date < DATE_TRUNC('week', CURRENT_DATE) + INTERVAL '7 days') as this_week
       FROM appointments
-    `;
+    `);
 
     // Get invoice/revenue stats
-    const revenueStatsQuery = `
+    const revenueStatsResult = await this.database.execute<{
+      monthly_revenue: string;
+      last_month_revenue: string;
+      pending_invoices: string;
+      overdue_invoices: string;
+      overdue_amount: string;
+    }>(sql`
       SELECT 
         COALESCE(SUM(CASE WHEN EXTRACT(MONTH FROM paid_date) = EXTRACT(MONTH FROM CURRENT_DATE)
                          AND EXTRACT(YEAR FROM paid_date) = EXTRACT(YEAR FROM CURRENT_DATE)
@@ -46,36 +61,32 @@ export class DashboardService {
         COALESCE(SUM(CASE WHEN due_date < CURRENT_DATE AND status NOT IN ('paid', 'cancelled', 'refunded')
                     THEN balance ELSE 0 END), 0) as overdue_amount
       FROM invoices
-    `;
+    `);
 
     // Get treatment stats
-    const treatmentStatsQuery = `
+    const treatmentStatsResult = await this.database.execute<{
+      completed: string;
+      pending: string;
+    }>(sql`
       SELECT 
         COUNT(*) FILTER (WHERE status = 'completed') as completed,
         COUNT(*) FILTER (WHERE status IN ('planned', 'in-progress')) as pending
       FROM treatments
-    `;
+    `);
 
-    const [patientResult, appointmentResult, revenueResult, treatmentResult] =
-      await Promise.all([
-        this.db.query(patientStatsQuery),
-        this.db.query(appointmentStatsQuery),
-        this.db.query(revenueStatsQuery),
-        this.db.query(treatmentStatsQuery),
-      ]);
-
-    const patientStats = patientResult.rows[0];
-    const appointmentStats = appointmentResult.rows[0];
-    const revenueStats = revenueResult.rows[0];
-    const treatmentStats = treatmentResult.rows[0];
+    const patientStats = patientStatsResult[0];
+    const appointmentStats = appointmentStatsResult[0];
+    const revenueStats = revenueStatsResult[0];
+    const treatmentStats = treatmentStatsResult[0];
 
     // Calculate growth percentages
     const patientsGrowth =
-      patientStats.last_month > 0
-        ? ((patientStats.this_month - patientStats.last_month) /
-            patientStats.last_month) *
+      parseInt(patientStats.last_month, 10) > 0
+        ? ((parseInt(patientStats.this_month, 10) -
+            parseInt(patientStats.last_month, 10)) /
+            parseInt(patientStats.last_month, 10)) *
           100
-        : patientStats.this_month > 0
+        : parseInt(patientStats.this_month, 10) > 0
           ? 100
           : 0;
 
@@ -111,10 +122,14 @@ export class DashboardService {
   }
 
   async getRevenueChart(days: number = 30): Promise<RevenueChartData[]> {
-    const query = `
+    const results = await this.database.execute<{
+      date: string;
+      revenue: string;
+      invoice_count: string;
+    }>(sql`
       WITH date_series AS (
         SELECT generate_series(
-          CURRENT_DATE - INTERVAL '${days - 1} days',
+          CURRENT_DATE - INTERVAL '${sql.raw((days - 1).toString())} days',
           CURRENT_DATE,
           '1 day'::interval
         )::date as date
@@ -127,10 +142,9 @@ export class DashboardService {
       LEFT JOIN invoices i ON DATE(i.paid_date) = ds.date AND i.status = 'paid'
       GROUP BY ds.date
       ORDER BY ds.date ASC
-    `;
+    `);
 
-    const { rows } = await this.db.query(query);
-    return rows.map((row) => ({
+    return results.map((row) => ({
       date: row.date,
       revenue: parseFloat(row.revenue),
       invoiceCount: parseInt(row.invoice_count, 10),
@@ -138,16 +152,17 @@ export class DashboardService {
   }
 
   async getAppointmentStatusChart(): Promise<AppointmentChartData[]> {
-    const query = `
+    const results = await this.database.execute<{
+      status: string;
+      count: string;
+    }>(sql`
       SELECT 
         status,
         COUNT(*) as count
       FROM appointments
       WHERE appointment_date >= CURRENT_DATE - INTERVAL '30 days'
       GROUP BY status
-    `;
-
-    const { rows } = await this.db.query(query);
+    `);
 
     const statusColors: Record<string, string> = {
       scheduled: "#3b82f6",
@@ -158,7 +173,7 @@ export class DashboardService {
       "in-progress": "#8b5cf6",
     };
 
-    return rows.map((row) => ({
+    return results.map((row) => ({
       status: row.status,
       count: parseInt(row.count, 10),
       color: statusColors[row.status] || "#6b7280",
@@ -166,7 +181,17 @@ export class DashboardService {
   }
 
   async getTodayAppointments(): Promise<TodayAppointment[]> {
-    const query = `
+    const results = await this.database.execute<{
+      id: string;
+      time: string;
+      patient_name: string;
+      patient_id: string;
+      doctor_name: string;
+      reason: string;
+      status: string;
+      department_name: string;
+      department_color: string;
+    }>(sql`
       SELECT 
         a.id,
         a.appointment_time as time,
@@ -183,10 +208,9 @@ export class DashboardService {
       LEFT JOIN departments d ON a.department_id = d.id
       WHERE a.appointment_date = CURRENT_DATE
       ORDER BY a.appointment_time ASC
-    `;
+    `);
 
-    const { rows } = await this.db.query(query);
-    return rows.map((row) => ({
+    return results.map((row) => ({
       id: row.id,
       time: row.time,
       patientName: row.patient_name,
@@ -200,7 +224,17 @@ export class DashboardService {
   }
 
   async getRecentActivity(limit: number = 10): Promise<ActivityLog[]> {
-    const query = `
+    const results = await this.database.execute<{
+      id: string;
+      userId: string;
+      userName: string;
+      action: string;
+      entityType: string;
+      entityId: string;
+      description: string;
+      metadata: any;
+      createdAt: Date;
+    }>(sql`
       SELECT 
         a.id,
         a.user_id as "userId",
@@ -214,16 +248,15 @@ export class DashboardService {
       FROM activity_logs a
       LEFT JOIN users u ON a.user_id = u.id
       ORDER BY a.created_at DESC
-      LIMIT $1
-    `;
+      LIMIT ${sql.raw(limit.toString())}
+    `);
 
-    const { rows } = await this.db.query(query, [limit]);
-    return rows.map((row) => ({
+    return results.map((row) => ({
       id: row.id,
       userId: row.userId,
       userName: row.userName,
-      action: row.action,
-      entityType: row.entityType,
+      action: row.action as ActivityLog["action"],
+      entityType: row.entityType as ActivityLog["entityType"],
       entityId: row.entityId,
       description: row.description,
       metadata: row.metadata,

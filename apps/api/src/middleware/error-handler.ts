@@ -19,6 +19,7 @@ export const errorHandler = (
   console.error({
     error: err.message,
     stack: err.stack,
+    cause: (err as any).cause,
     url: req.url,
     method: req.method,
   });

@@ -43,6 +43,21 @@ Thumbs.db
 # Turbo
 .turbo
 
+# Database backups and sensitive files
+*.sql
+!migrations/**/*.sql
+!**/migrations/**/*.sql
+*.dump
+*backup*.sql
+backup-*.sql
+*.db
+*.sqlite
+*.sqlite3
+credentials.*
+secrets.*
+*.key
+!**/node_modules/**
+
 # Misc
 *.tsbuildinfo
 .eslintcache

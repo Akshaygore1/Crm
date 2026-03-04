@@ -1,37 +1,12 @@
 version: "3.8"
 
-services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: healthcare-crm-db
-    environment:
-      POSTGRES_USER: crm_user
-      POSTGRES_PASSWORD: crm_password
-      POSTGRES_DB: crm_db
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U crm_user -d crm_db"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+# All services removed - now using Neon DB serverless
+# The application connects directly to Neon DB via DATABASE_URL environment variable
+# No local database container needed
 
-  pgadmin:
-    image: dpage/pgadmin4:latest
-    container_name: healthcare-crm-pgadmin
-    environment:
-      PGADMIN_DEFAULT_EMAIL: admin@crm.local
-      PGADMIN_DEFAULT_PASSWORD: admin
-      PGADMIN_CONFIG_SERVER_MODE: "False"
-    ports:
-      - "5050:80"
-    depends_on:
-      - postgres
-    volumes:
-      - pgadmin_data:/var/lib/pgadmin
+services: {}
 
-volumes:
-  postgres_data:
-  pgadmin_data:
+# Note: If you need local development with Docker, you can run:
+# docker run -p 5432:5432 -e POSTGRES_PASSWORD=password postgres:16-alpine
+# and update your .env with the local connection string
+

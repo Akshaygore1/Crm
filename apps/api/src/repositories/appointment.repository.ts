@@ -1,5 +1,8 @@
-import { Pool } from "pg";
+import { eq, and, desc, count, sql } from "drizzle-orm";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { CreateAppointmentDTO, UpdateAppointmentDTO } from "@repo/types";
+import { appointments } from "../db/schema";
+import type * as schema from "../db/schema";
 
 export interface AppointmentEntity {
   id: string;
@@ -17,37 +20,37 @@ export interface AppointmentEntity {
 }
 
 export class AppointmentRepository {
-  constructor(private db: Pool) {}
+  constructor(private db: PostgresJsDatabase<typeof schema>) {}
 
   async create(
     appointmentData: CreateAppointmentDTO
   ): Promise<AppointmentEntity> {
-    const query = `
-      INSERT INTO appointments (
-        patient_id, doctor_id, department_id, appointment_date, appointment_time,
-        duration, status, reason, notes
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      RETURNING *
-    `;
-    const { rows } = await this.db.query(query, [
-      appointmentData.patientId,
-      appointmentData.doctorId,
-      appointmentData.departmentId || null,
-      appointmentData.appointmentDate,
-      appointmentData.appointmentTime,
-      appointmentData.duration || 30,
-      "scheduled",
-      appointmentData.reason,
-      appointmentData.notes || null,
-    ]);
-    return rows[0];
+    const [appointment] = await this.db
+      .insert(appointments)
+      .values({
+        patientId: appointmentData.patientId,
+        doctorId: appointmentData.doctorId,
+        departmentId: appointmentData.departmentId || null,
+        appointmentDate: appointmentData.appointmentDate,
+        appointmentTime: appointmentData.appointmentTime,
+        duration: appointmentData.duration || 30,
+        status: "scheduled",
+        reason: appointmentData.reason,
+        notes: appointmentData.notes || null,
+      })
+      .returning();
+
+    return this.mapToEntity(appointment);
   }
 
   async findById(id: string): Promise<AppointmentEntity | null> {
-    const query = "SELECT * FROM appointments WHERE id = $1";
-    const { rows } = await this.db.query(query, [id]);
-    return rows[0] || null;
+    const [appointment] = await this.db
+      .select()
+      .from(appointments)
+      .where(eq(appointments.id, id))
+      .limit(1);
+
+    return appointment ? this.mapToEntity(appointment) : null;
   }
 
   async findAll(filters: {
@@ -62,49 +65,40 @@ export class AppointmentRepository {
     const limit = filters.limit || 10;
     const offset = (page - 1) * limit;
 
-    const conditions: string[] = [];
-    const params: any[] = [];
-    let paramCount = 1;
+    const conditions = [];
 
     if (filters.patientId) {
-      conditions.push(`patient_id = $${paramCount++}`);
-      params.push(filters.patientId);
+      conditions.push(eq(appointments.patientId, filters.patientId));
     }
     if (filters.doctorId) {
-      conditions.push(`doctor_id = $${paramCount++}`);
-      params.push(filters.doctorId);
+      conditions.push(eq(appointments.doctorId, filters.doctorId));
     }
     if (filters.date) {
-      conditions.push(`appointment_date = $${paramCount++}`);
-      params.push(filters.date);
+      conditions.push(eq(appointments.appointmentDate, filters.date));
     }
     if (filters.status) {
-      conditions.push(`status = $${paramCount++}`);
-      params.push(filters.status);
+      conditions.push(eq(appointments.status, filters.status));
     }
 
-    const whereClause =
-      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const query = `
-      SELECT * FROM appointments
-      ${whereClause}
-      ORDER BY appointment_date DESC, appointment_time DESC
-      LIMIT $${paramCount} OFFSET $${paramCount + 1}
-    `;
-    params.push(limit, offset);
-
-    const countQuery = `SELECT COUNT(*) FROM appointments ${whereClause}`;
-    const countParams = params.slice(0, -2);
-
-    const [appointmentsResult, countResult] = await Promise.all([
-      this.db.query(query, params),
-      this.db.query(countQuery, countParams),
+    const [appointmentsList, [{ value: total }]] = await Promise.all([
+      this.db
+        .select()
+        .from(appointments)
+        .where(whereClause)
+        .orderBy(
+          desc(appointments.appointmentDate),
+          desc(appointments.appointmentTime)
+        )
+        .limit(limit)
+        .offset(offset),
+      this.db.select({ value: count() }).from(appointments).where(whereClause),
     ]);
 
     return {
-      appointments: appointmentsResult.rows,
-      total: parseInt(countResult.rows[0].count),
+      appointments: appointmentsList.map((a) => this.mapToEntity(a)),
+      total: Number(total),
     };
   }
 
@@ -112,32 +106,58 @@ export class AppointmentRepository {
     id: string,
     updates: UpdateAppointmentDTO
   ): Promise<AppointmentEntity | null> {
-    const fields = Object.keys(updates);
-    const values = Object.values(updates);
+    const updateData: Record<string, any> = {};
 
-    if (fields.length === 0) return this.findById(id);
+    if (updates.patientId !== undefined)
+      updateData.patientId = updates.patientId;
+    if (updates.doctorId !== undefined) updateData.doctorId = updates.doctorId;
+    if (updates.departmentId !== undefined)
+      updateData.departmentId = updates.departmentId;
+    if (updates.appointmentDate !== undefined)
+      updateData.appointmentDate = updates.appointmentDate;
+    if (updates.appointmentTime !== undefined)
+      updateData.appointmentTime = updates.appointmentTime;
+    if (updates.duration !== undefined) updateData.duration = updates.duration;
+    if (updates.status !== undefined) updateData.status = updates.status;
+    if (updates.reason !== undefined) updateData.reason = updates.reason;
+    if (updates.notes !== undefined) updateData.notes = updates.notes;
 
-    const setClause = fields
-      .map((field, idx) => {
-        const snakeField = field.replace(/([A-Z])/g, "_$1").toLowerCase();
-        return `${snakeField} = $${idx + 2}`;
-      })
-      .join(", ");
+    if (Object.keys(updateData).length === 0) return this.findById(id);
 
-    const query = `
-      UPDATE appointments
-      SET ${setClause}, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $1
-      RETURNING *
-    `;
+    updateData.updatedAt = sql`CURRENT_TIMESTAMP`;
 
-    const { rows } = await this.db.query(query, [id, ...values]);
-    return rows[0] || null;
+    const [updated] = await this.db
+      .update(appointments)
+      .set(updateData)
+      .where(eq(appointments.id, id))
+      .returning();
+
+    return updated ? this.mapToEntity(updated) : null;
   }
 
   async delete(id: string): Promise<boolean> {
-    const query = "DELETE FROM appointments WHERE id = $1";
-    const { rowCount } = await this.db.query(query, [id]);
-    return (rowCount ?? 0) > 0;
+    const result = await this.db
+      .delete(appointments)
+      .where(eq(appointments.id, id));
+    return result.count > 0;
+  }
+
+  private mapToEntity(
+    appointment: typeof appointments.$inferSelect
+  ): AppointmentEntity {
+    return {
+      id: appointment.id,
+      patient_id: appointment.patientId!,
+      doctor_id: appointment.doctorId!,
+      department_id: appointment.departmentId || undefined,
+      appointment_date: new Date(appointment.appointmentDate),
+      appointment_time: appointment.appointmentTime,
+      duration: appointment.duration ?? 30,
+      status: appointment.status,
+      reason: appointment.reason,
+      notes: appointment.notes || undefined,
+      created_at: appointment.createdAt!,
+      updated_at: appointment.updatedAt!,
+    };
   }
 }

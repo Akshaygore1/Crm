@@ -27,7 +27,7 @@ healthcare-crm/
 - 📅 **Appointment Scheduling** - Create, update, and manage appointments
 - 🛡️ **Security** - Helmet, CORS, rate limiting, input validation (Zod)
 - 🏗️ **Architecture** - Layered (Controllers → Services → Repositories)
-- 📊 **Database** - PostgreSQL with connection pooling and migrations
+- 📊 **Database** - PostgreSQL with Drizzle ORM and type-safe queries
 - ✅ **Type Safety** - Full TypeScript with shared types across monorepo
 
 ### Frontend (Web)
@@ -86,7 +86,14 @@ healthcare-crm/
 4. **Run database migrations:**
 
    ```bash
-   pnpm --filter api migrate:up
+   pnpm --filter api db:push
+   ```
+
+   **Alternative:** Generate and apply migrations:
+
+   ```bash
+   pnpm --filter api db:generate  # Generate migration files
+   pnpm --filter api db:migrate   # Apply migrations
    ```
 
 5. **Start development servers:**
@@ -119,9 +126,10 @@ pnpm clean        # Clean all build artifacts
 pnpm --filter api dev           # Start API dev server
 pnpm --filter api build         # Build API for production
 pnpm --filter api start         # Start production server
-pnpm --filter api migrate:up    # Run database migrations
-pnpm --filter api migrate:down  # Rollback last migration
-pnpm --filter api migrate:create <name>  # Create new migration
+pnpm --filter api db:push       # Push schema to database
+pnpm --filter api db:generate   # Generate migration files
+pnpm --filter api db:migrate    # Apply migrations
+pnpm --filter api db:studio     # Open Drizzle Studio (database GUI)
 ```
 
 ### Frontend (apps/web)
@@ -168,8 +176,25 @@ pnpm --filter web preview  # Preview production build
 - **users** - System users (doctors, staff, admin)
 - **patients** - Patient records with medical information
 - **appointments** - Scheduled appointments
+- **departments** - Practice departments/specialties
+- **treatments** - Patient treatment records
+- **invoices** - Billing and invoices
+- **invoice_items** - Invoice line items
+- **communication_logs** - Patient communication history (planned)
+- **activity_logs** - System activity audit trail
+- **tenants** - Multi-tenancy support
+- **tenant_admins** - Tenant administrators
+- **features** - Feature flags for tenants
 
-See `apps/api/migrations/` for detailed schema.
+### ORM: Drizzle
+
+This project uses **Drizzle ORM** for type-safe database operations:
+
+- **Schema**: `apps/api/src/db/schema.ts` - All table definitions
+- **Configuration**: `apps/api/drizzle.config.ts` - Drizzle Kit config
+- **Migrations**: Generated via `pnpm --filter api db:generate`
+
+See `apps/api/src/db/schema.ts` for the complete schema definition.
 
 ## 🎨 Design System
 
@@ -209,6 +234,7 @@ See `apps/api/migrations/` for detailed schema.
 - Express
 - TypeScript
 - PostgreSQL
+- Drizzle ORM
 - JWT Authentication
 - Zod validation
 
@@ -244,7 +270,7 @@ Pages → Components → Hooks/Utils
 - JWT with refresh tokens
 - Password hashing (bcrypt)
 - Input validation (Zod schemas)
-- SQL injection prevention (parameterized queries)
+- SQL injection prevention (Drizzle ORM with parameterized queries)
 - Role-Based Access Control (RBAC)
 
 ## 👥 Role-Based Access Control (RBAC)
@@ -431,23 +457,34 @@ Update workspace references in dependent packages.
 
 ### Database Migrations
 
-**Create migration:**
+Drizzle ORM provides two approaches to database schema management:
+
+**Push Schema (Recommended for Development):**
 
 ```bash
-pnpm --filter api migrate:create add_new_table
+pnpm --filter api db:push
 ```
 
-**Run migrations:**
+Directly pushes your schema changes to the database without generating migration files. Perfect for rapid development.
+
+**Generate & Apply Migrations (Recommended for Production):**
 
 ```bash
-pnpm --filter api migrate:up
+# Generate migration files from schema
+pnpm --filter api db:generate
+
+# Apply migrations to database
+pnpm --filter api db:migrate
 ```
 
-**Rollback:**
+**Inspect Database:**
 
 ```bash
-pnpm --filter api migrate:down
+# Open Drizzle Studio - a visual database browser
+pnpm --filter api db:studio
 ```
+
+Drizzle Studio will open at http://localhost:4983 with a GUI to browse and edit your database.
 
 ## 📝 Environment Variables
 
@@ -481,11 +518,9 @@ cd healthcare-crm
 sudo bash setup-vps.sh
 ```
 
-**📚 Comprehensive Guides:**
+**📚 Comprehensive Guide:**
 
-- **[DEPLOYMENT.md](./DEPLOYMENT.md)** - Complete VPS deployment guide with troubleshooting
-- **[DEPLOYMENT-CHECKLIST.md](./DEPLOYMENT-CHECKLIST.md)** - Step-by-step deployment checklist
-- **[verify-deployment.sh](./verify-deployment.sh)** - Automated deployment verification
+- **[DEPLOYMENT.md](./DEPLOYMENT.md)** - Complete VPS deployment guide with troubleshooting and verification
 
 **What you get:**
 
@@ -517,7 +552,7 @@ pnpm build
 #### Backend Only
 
 1. Set production environment variables
-2. Run migrations: `pnpm --filter api migrate:up`
+2. Run migrations: `pnpm --filter api db:migrate`
 3. Start server: `pnpm --filter api start`
 
 #### Frontend Only

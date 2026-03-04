@@ -1,5 +1,8 @@
-import { Pool } from "pg";
+import { eq, and, gte, lte, desc, count, sql } from "drizzle-orm";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { TreatmentStatus } from "@repo/types";
+import { treatments, patients, users, departments } from "../db/schema";
+import type * as schema from "../db/schema";
 
 export interface TreatmentEntity {
   id: string;
@@ -30,7 +33,7 @@ export interface TreatmentWithDetails extends TreatmentEntity {
 }
 
 export class TreatmentRepository {
-  constructor(private db: Pool) {}
+  constructor(private db: PostgresJsDatabase<typeof schema>) {}
 
   async create(data: {
     patientId: string;
@@ -45,45 +48,49 @@ export class TreatmentRepository {
     estimatedCost?: number;
     notes?: string;
   }): Promise<TreatmentEntity> {
-    const query = `
-      INSERT INTO treatments (
-        patient_id, doctor_id, department_id, appointment_id,
-        procedure_name, procedure_code, diagnosis, description,
-        scheduled_date, estimated_cost, notes
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-      RETURNING *
-    `;
-    const { rows } = await this.db.query(query, [
-      data.patientId,
-      data.doctorId,
-      data.departmentId || null,
-      data.appointmentId || null,
-      data.procedureName,
-      data.procedureCode || null,
-      data.diagnosis || null,
-      data.description || null,
-      data.scheduledDate || null,
-      data.estimatedCost || 0,
-      data.notes || null,
-    ]);
-    return rows[0];
+    const [treatment] = await this.db
+      .insert(treatments)
+      .values({
+        patientId: data.patientId,
+        doctorId: data.doctorId,
+        departmentId: data.departmentId || null,
+        appointmentId: data.appointmentId || null,
+        procedureName: data.procedureName,
+        procedureCode: data.procedureCode || null,
+        diagnosis: data.diagnosis || null,
+        description: data.description || null,
+        scheduledDate: data.scheduledDate || null,
+        estimatedCost: data.estimatedCost?.toString() || "0",
+        notes: data.notes || null,
+      })
+      .returning();
+
+    return this.mapToEntity(treatment);
   }
 
   async findById(id: string): Promise<TreatmentWithDetails | null> {
-    const query = `
-      SELECT t.*, 
-             p.name as patient_name,
-             u.name as doctor_name,
-             d.name as department_name
-      FROM treatments t
-      LEFT JOIN patients p ON t.patient_id = p.id
-      LEFT JOIN users u ON t.doctor_id = u.id
-      LEFT JOIN departments d ON t.department_id = d.id
-      WHERE t.id = $1
-    `;
-    const { rows } = await this.db.query(query, [id]);
-    return rows[0] || null;
+    const result = await this.db
+      .select({
+        treatment: treatments,
+        patientName: patients.name,
+        doctorName: users.name,
+        departmentName: departments.name,
+      })
+      .from(treatments)
+      .leftJoin(patients, eq(treatments.patientId, patients.id))
+      .leftJoin(users, eq(treatments.doctorId, users.id))
+      .leftJoin(departments, eq(treatments.departmentId, departments.id))
+      .where(eq(treatments.id, id))
+      .limit(1);
+
+    if (!result.length) return null;
+
+    return this.mapToEntityWithDetails(
+      result[0].treatment,
+      result[0].patientName,
+      result[0].doctorName,
+      result[0].departmentName
+    );
   }
 
   async findAll(
@@ -98,93 +105,85 @@ export class TreatmentRepository {
       endDate?: string;
     } = {}
   ): Promise<{ treatments: TreatmentWithDetails[]; total: number }> {
-    let query = `
-      SELECT t.*, 
-             p.name as patient_name,
-             u.name as doctor_name,
-             d.name as department_name
-      FROM treatments t
-      LEFT JOIN patients p ON t.patient_id = p.id
-      LEFT JOIN users u ON t.doctor_id = u.id
-      LEFT JOIN departments d ON t.department_id = d.id
-      WHERE 1=1
-    `;
-    let countQuery = "SELECT COUNT(*) FROM treatments t WHERE 1=1";
-    const params: any[] = [];
-    let paramIndex = 1;
+    const conditions = [];
 
     if (filters.patientId) {
-      query += ` AND t.patient_id = $${paramIndex}`;
-      countQuery += ` AND t.patient_id = $${paramIndex}`;
-      params.push(filters.patientId);
-      paramIndex++;
+      conditions.push(eq(treatments.patientId, filters.patientId));
     }
-
     if (filters.doctorId) {
-      query += ` AND t.doctor_id = $${paramIndex}`;
-      countQuery += ` AND t.doctor_id = $${paramIndex}`;
-      params.push(filters.doctorId);
-      paramIndex++;
+      conditions.push(eq(treatments.doctorId, filters.doctorId));
     }
-
     if (filters.departmentId) {
-      query += ` AND t.department_id = $${paramIndex}`;
-      countQuery += ` AND t.department_id = $${paramIndex}`;
-      params.push(filters.departmentId);
-      paramIndex++;
+      conditions.push(eq(treatments.departmentId, filters.departmentId));
     }
-
     if (filters.status) {
-      query += ` AND t.status = $${paramIndex}`;
-      countQuery += ` AND t.status = $${paramIndex}`;
-      params.push(filters.status);
-      paramIndex++;
+      conditions.push(eq(treatments.status, filters.status));
     }
-
     if (filters.startDate) {
-      query += ` AND t.scheduled_date >= $${paramIndex}`;
-      countQuery += ` AND t.scheduled_date >= $${paramIndex}`;
-      params.push(filters.startDate);
-      paramIndex++;
+      conditions.push(gte(treatments.scheduledDate, filters.startDate));
     }
-
     if (filters.endDate) {
-      query += ` AND t.scheduled_date <= $${paramIndex}`;
-      countQuery += ` AND t.scheduled_date <= $${paramIndex}`;
-      params.push(filters.endDate);
-      paramIndex++;
+      conditions.push(lte(treatments.scheduledDate, filters.endDate));
     }
 
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
     const offset = (page - 1) * limit;
-    query += ` ORDER BY t.created_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
-    params.push(limit, offset);
 
-    const [treatmentsResult, countResult] = await Promise.all([
-      this.db.query(query, params),
-      this.db.query(countQuery, params.slice(0, -2)),
+    const [treatmentsList, [{ value: total }]] = await Promise.all([
+      this.db
+        .select({
+          treatment: treatments,
+          patientName: patients.name,
+          doctorName: users.name,
+          departmentName: departments.name,
+        })
+        .from(treatments)
+        .leftJoin(patients, eq(treatments.patientId, patients.id))
+        .leftJoin(users, eq(treatments.doctorId, users.id))
+        .leftJoin(departments, eq(treatments.departmentId, departments.id))
+        .where(whereClause)
+        .orderBy(desc(treatments.createdAt))
+        .limit(limit)
+        .offset(offset),
+      this.db.select({ value: count() }).from(treatments).where(whereClause),
     ]);
 
     return {
-      treatments: treatmentsResult.rows,
-      total: parseInt(countResult.rows[0].count, 10),
+      treatments: treatmentsList.map((t) =>
+        this.mapToEntityWithDetails(
+          t.treatment,
+          t.patientName,
+          t.doctorName,
+          t.departmentName
+        )
+      ),
+      total: Number(total),
     };
   }
 
   async findByPatientId(patientId: string): Promise<TreatmentWithDetails[]> {
-    const query = `
-      SELECT t.*, 
-             p.name as patient_name,
-             u.name as doctor_name,
-             d.name as department_name
-      FROM treatments t
-      LEFT JOIN patients p ON t.patient_id = p.id
-      LEFT JOIN users u ON t.doctor_id = u.id
-      LEFT JOIN departments d ON t.department_id = d.id
-      WHERE t.patient_id = $1
-      ORDER BY t.created_at DESC
-    `;
-    const { rows } = await this.db.query(query, [patientId]);
-    return rows;
+    const result = await this.db
+      .select({
+        treatment: treatments,
+        patientName: patients.name,
+        doctorName: users.name,
+        departmentName: departments.name,
+      })
+      .from(treatments)
+      .leftJoin(patients, eq(treatments.patientId, patients.id))
+      .leftJoin(users, eq(treatments.doctorId, users.id))
+      .leftJoin(departments, eq(treatments.departmentId, departments.id))
+      .where(eq(treatments.patientId, patientId))
+      .orderBy(desc(treatments.createdAt));
+
+    return result.map((t) =>
+      this.mapToEntityWithDetails(
+        t.treatment,
+        t.patientName,
+        t.doctorName,
+        t.departmentName
+      )
+    );
   }
 
   async update(
@@ -207,58 +206,57 @@ export class TreatmentRepository {
       followUpDate?: string;
     }
   ): Promise<TreatmentEntity | null> {
-    const fields: string[] = [];
-    const values: any[] = [];
-    let paramIndex = 1;
+    const updateData: Record<string, any> = {};
 
-    const fieldMappings: Record<string, string> = {
-      doctorId: "doctor_id",
-      departmentId: "department_id",
-      appointmentId: "appointment_id",
-      procedureName: "procedure_name",
-      procedureCode: "procedure_code",
-      diagnosis: "diagnosis",
-      description: "description",
-      status: "status",
-      scheduledDate: "scheduled_date",
-      completedDate: "completed_date",
-      estimatedCost: "estimated_cost",
-      actualCost: "actual_cost",
-      notes: "notes",
-      followUpRequired: "follow_up_required",
-      followUpDate: "follow_up_date",
-    };
+    if (updates.doctorId !== undefined) updateData.doctorId = updates.doctorId;
+    if (updates.departmentId !== undefined)
+      updateData.departmentId = updates.departmentId;
+    if (updates.appointmentId !== undefined)
+      updateData.appointmentId = updates.appointmentId;
+    if (updates.procedureName !== undefined)
+      updateData.procedureName = updates.procedureName;
+    if (updates.procedureCode !== undefined)
+      updateData.procedureCode = updates.procedureCode;
+    if (updates.diagnosis !== undefined)
+      updateData.diagnosis = updates.diagnosis;
+    if (updates.description !== undefined)
+      updateData.description = updates.description;
+    if (updates.status !== undefined) updateData.status = updates.status;
+    if (updates.scheduledDate !== undefined)
+      updateData.scheduledDate = updates.scheduledDate;
+    if (updates.completedDate !== undefined)
+      updateData.completedDate = updates.completedDate;
+    if (updates.estimatedCost !== undefined)
+      updateData.estimatedCost = updates.estimatedCost.toString();
+    if (updates.actualCost !== undefined)
+      updateData.actualCost = updates.actualCost.toString();
+    if (updates.notes !== undefined) updateData.notes = updates.notes;
+    if (updates.followUpRequired !== undefined)
+      updateData.followUpRequired = updates.followUpRequired;
+    if (updates.followUpDate !== undefined)
+      updateData.followUpDate = updates.followUpDate;
 
-    for (const [key, dbField] of Object.entries(fieldMappings)) {
-      const value = (updates as any)[key];
-      if (value !== undefined) {
-        fields.push(`${dbField} = $${paramIndex++}`);
-        values.push(value);
-      }
+    if (Object.keys(updateData).length === 0) {
+      const found = await this.findById(id);
+      return found ? this.mapToEntity(found as any) : null;
     }
 
-    if (fields.length === 0) return this.findById(id);
+    updateData.updatedAt = sql`CURRENT_TIMESTAMP`;
 
-    fields.push(`updated_at = CURRENT_TIMESTAMP`);
-    values.push(id);
+    const [updated] = await this.db
+      .update(treatments)
+      .set(updateData)
+      .where(eq(treatments.id, id))
+      .returning();
 
-    const query = `
-      UPDATE treatments 
-      SET ${fields.join(", ")}
-      WHERE id = $${paramIndex}
-      RETURNING *
-    `;
-
-    const { rows } = await this.db.query(query, values);
-    return rows[0] || null;
+    return updated ? this.mapToEntity(updated) : null;
   }
 
   async delete(id: string): Promise<boolean> {
-    const { rowCount } = await this.db.query(
-      "DELETE FROM treatments WHERE id = $1",
-      [id]
-    );
-    return (rowCount ?? 0) > 0;
+    const result = await this.db
+      .delete(treatments)
+      .where(eq(treatments.id, id));
+    return result.count > 0;
   }
 
   async getStats(): Promise<{
@@ -266,18 +264,66 @@ export class TreatmentRepository {
     pending: number;
     inProgress: number;
   }> {
-    const query = `
+    // Using raw SQL for FILTER clause which Drizzle doesn't support directly
+    const result = await this.db.execute(sql`
       SELECT 
         COUNT(*) FILTER (WHERE status = 'completed') as completed,
         COUNT(*) FILTER (WHERE status = 'planned') as pending,
         COUNT(*) FILTER (WHERE status = 'in-progress') as in_progress
       FROM treatments
-    `;
-    const { rows } = await this.db.query(query);
+    `);
+
+    const row = result[0] as any;
     return {
-      completed: parseInt(rows[0].completed, 10),
-      pending: parseInt(rows[0].pending, 10),
-      inProgress: parseInt(rows[0].in_progress, 10),
+      completed: parseInt(row.completed, 10),
+      pending: parseInt(row.pending, 10),
+      inProgress: parseInt(row.in_progress, 10),
+    };
+  }
+
+  private mapToEntity(
+    treatment: typeof treatments.$inferSelect
+  ): TreatmentEntity {
+    return {
+      id: treatment.id,
+      patient_id: treatment.patientId,
+      doctor_id: treatment.doctorId,
+      department_id: treatment.departmentId,
+      appointment_id: treatment.appointmentId,
+      procedure_name: treatment.procedureName,
+      procedure_code: treatment.procedureCode,
+      diagnosis: treatment.diagnosis,
+      description: treatment.description,
+      status: treatment.status,
+      scheduled_date: treatment.scheduledDate
+        ? new Date(treatment.scheduledDate)
+        : null,
+      completed_date: treatment.completedDate
+        ? new Date(treatment.completedDate)
+        : null,
+      estimated_cost: parseFloat(treatment.estimatedCost ?? "0"),
+      actual_cost: parseFloat(treatment.actualCost ?? "0"),
+      notes: treatment.notes,
+      follow_up_required: treatment.followUpRequired ?? false,
+      follow_up_date: treatment.followUpDate
+        ? new Date(treatment.followUpDate)
+        : null,
+      created_at: treatment.createdAt!,
+      updated_at: treatment.updatedAt!,
+    };
+  }
+
+  private mapToEntityWithDetails(
+    treatment: typeof treatments.$inferSelect,
+    patientName: string | null,
+    doctorName: string | null,
+    departmentName: string | null
+  ): TreatmentWithDetails {
+    return {
+      ...this.mapToEntity(treatment),
+      patient_name: patientName || undefined,
+      doctor_name: doctorName || undefined,
+      department_name: departmentName || undefined,
     };
   }
 }

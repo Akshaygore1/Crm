@@ -1,4 +1,7 @@
-import { Pool } from "pg";
+import { eq, and, count, sql } from "drizzle-orm";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { departments, users } from "../db/schema";
+import type * as schema from "../db/schema";
 
 export interface DepartmentEntity {
   id: string;
@@ -13,7 +16,7 @@ export interface DepartmentEntity {
 }
 
 export class DepartmentRepository {
-  constructor(private db: Pool) {}
+  constructor(private db: PostgresJsDatabase<typeof schema>) {}
 
   async create(data: {
     name: string;
@@ -21,29 +24,33 @@ export class DepartmentRepository {
     headDoctorId?: string;
     color?: string;
   }): Promise<DepartmentEntity> {
-    const query = `
-      INSERT INTO departments (name, description, head_doctor_id, color)
-      VALUES ($1, $2, $3, $4)
-      RETURNING *
-    `;
-    const { rows } = await this.db.query(query, [
-      data.name,
-      data.description || null,
-      data.headDoctorId || null,
-      data.color || "#3b82f6",
-    ]);
-    return rows[0];
+    const [department] = await this.db
+      .insert(departments)
+      .values({
+        name: data.name,
+        description: data.description || null,
+        headDoctorId: data.headDoctorId || null,
+        color: data.color || "#3b82f6",
+      })
+      .returning();
+
+    return this.mapToEntity(department, null);
   }
 
   async findById(id: string): Promise<DepartmentEntity | null> {
-    const query = `
-      SELECT d.*, u.name as head_doctor_name
-      FROM departments d
-      LEFT JOIN users u ON d.head_doctor_id = u.id
-      WHERE d.id = $1
-    `;
-    const { rows } = await this.db.query(query, [id]);
-    return rows[0] || null;
+    const result = await this.db
+      .select({
+        department: departments,
+        headDoctorName: users.name,
+      })
+      .from(departments)
+      .leftJoin(users, eq(departments.headDoctorId, users.id))
+      .where(eq(departments.id, id))
+      .limit(1);
+
+    if (!result.length) return null;
+
+    return this.mapToEntity(result[0].department, result[0].headDoctorName);
   }
 
   async findAll(
@@ -51,48 +58,50 @@ export class DepartmentRepository {
     limit: number = 10,
     isActive?: boolean
   ): Promise<{ departments: DepartmentEntity[]; total: number }> {
-    let query = `
-      SELECT d.*, u.name as head_doctor_name
-      FROM departments d
-      LEFT JOIN users u ON d.head_doctor_id = u.id
-      WHERE 1=1
-    `;
-    let countQuery = "SELECT COUNT(*) FROM departments WHERE 1=1";
-    const params: any[] = [];
-    let paramIndex = 1;
+    const conditions = [];
 
     if (isActive !== undefined) {
-      query += ` AND d.is_active = $${paramIndex}`;
-      countQuery += ` AND is_active = $${paramIndex}`;
-      params.push(isActive);
-      paramIndex++;
+      conditions.push(eq(departments.isActive, isActive));
     }
 
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
     const offset = (page - 1) * limit;
-    query += ` ORDER BY d.name ASC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
-    params.push(limit, offset);
 
-    const [deptResult, countResult] = await Promise.all([
-      this.db.query(query, params),
-      this.db.query(countQuery, params.slice(0, -2)),
+    const [departmentsList, [{ value: total }]] = await Promise.all([
+      this.db
+        .select({
+          department: departments,
+          headDoctorName: users.name,
+        })
+        .from(departments)
+        .leftJoin(users, eq(departments.headDoctorId, users.id))
+        .where(whereClause)
+        .orderBy(departments.name)
+        .limit(limit)
+        .offset(offset),
+      this.db.select({ value: count() }).from(departments).where(whereClause),
     ]);
 
     return {
-      departments: deptResult.rows,
-      total: parseInt(countResult.rows[0].count, 10),
+      departments: departmentsList.map((d) =>
+        this.mapToEntity(d.department, d.headDoctorName)
+      ),
+      total: Number(total),
     };
   }
 
   async findAllActive(): Promise<DepartmentEntity[]> {
-    const query = `
-      SELECT d.*, u.name as head_doctor_name
-      FROM departments d
-      LEFT JOIN users u ON d.head_doctor_id = u.id
-      WHERE d.is_active = true
-      ORDER BY d.name ASC
-    `;
-    const { rows } = await this.db.query(query);
-    return rows;
+    const result = await this.db
+      .select({
+        department: departments,
+        headDoctorName: users.name,
+      })
+      .from(departments)
+      .leftJoin(users, eq(departments.headDoctorId, users.id))
+      .where(eq(departments.isActive, true))
+      .orderBy(departments.name);
+
+    return result.map((d) => this.mapToEntity(d.department, d.headDoctorName));
   }
 
   async update(
@@ -105,52 +114,52 @@ export class DepartmentRepository {
       isActive?: boolean;
     }
   ): Promise<DepartmentEntity | null> {
-    const fields: string[] = [];
-    const values: any[] = [];
-    let paramIndex = 1;
+    const updateData: Record<string, any> = {};
 
-    if (updates.name !== undefined) {
-      fields.push(`name = $${paramIndex++}`);
-      values.push(updates.name);
-    }
-    if (updates.description !== undefined) {
-      fields.push(`description = $${paramIndex++}`);
-      values.push(updates.description);
-    }
-    if (updates.headDoctorId !== undefined) {
-      fields.push(`head_doctor_id = $${paramIndex++}`);
-      values.push(updates.headDoctorId);
-    }
-    if (updates.color !== undefined) {
-      fields.push(`color = $${paramIndex++}`);
-      values.push(updates.color);
-    }
-    if (updates.isActive !== undefined) {
-      fields.push(`is_active = $${paramIndex++}`);
-      values.push(updates.isActive);
-    }
+    if (updates.name !== undefined) updateData.name = updates.name;
+    if (updates.description !== undefined)
+      updateData.description = updates.description;
+    if (updates.headDoctorId !== undefined)
+      updateData.headDoctorId = updates.headDoctorId;
+    if (updates.color !== undefined) updateData.color = updates.color;
+    if (updates.isActive !== undefined) updateData.isActive = updates.isActive;
 
-    if (fields.length === 0) return this.findById(id);
+    if (Object.keys(updateData).length === 0) return this.findById(id);
 
-    fields.push(`updated_at = CURRENT_TIMESTAMP`);
-    values.push(id);
+    updateData.updatedAt = sql`CURRENT_TIMESTAMP`;
 
-    const query = `
-      UPDATE departments 
-      SET ${fields.join(", ")}
-      WHERE id = $${paramIndex}
-      RETURNING *
-    `;
+    const [updated] = await this.db
+      .update(departments)
+      .set(updateData)
+      .where(eq(departments.id, id))
+      .returning();
 
-    const { rows } = await this.db.query(query, values);
-    return rows[0] || null;
+    if (!updated) return null;
+
+    return this.findById(id);
   }
 
   async delete(id: string): Promise<boolean> {
-    const { rowCount } = await this.db.query(
-      "DELETE FROM departments WHERE id = $1",
-      [id]
-    );
-    return (rowCount ?? 0) > 0;
+    const result = await this.db
+      .delete(departments)
+      .where(eq(departments.id, id));
+    return result.count > 0;
+  }
+
+  private mapToEntity(
+    department: typeof departments.$inferSelect,
+    headDoctorName: string | null
+  ): DepartmentEntity {
+    return {
+      id: department.id,
+      name: department.name,
+      description: department.description,
+      head_doctor_id: department.headDoctorId,
+      head_doctor_name: headDoctorName,
+      color: department.color ?? "#3b82f6",
+      is_active: department.isActive ?? true,
+      created_at: department.createdAt!,
+      updated_at: department.updatedAt!,
+    };
   }
 }

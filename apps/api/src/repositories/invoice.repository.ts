@@ -1,5 +1,18 @@
-import { Pool } from "pg";
+import {
+  eq,
+  and,
+  gte,
+  lte,
+  lt,
+  notInArray,
+  desc,
+  count,
+  sql,
+} from "drizzle-orm";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { InvoiceStatus, PaymentMethod } from "@repo/types";
+import { invoices, invoiceItems, patients, users } from "../db/schema";
+import type * as schema from "../db/schema";
 
 export interface InvoiceEntity {
   id: string;
@@ -46,15 +59,14 @@ export interface InvoiceWithDetails extends InvoiceEntity {
 }
 
 export class InvoiceRepository {
-  constructor(private db: Pool) {}
+  constructor(private db: PostgresJsDatabase<typeof schema>) {}
 
   async generateInvoiceNumber(): Promise<string> {
-    const query = `
+    const result = await this.db.execute(sql`
       SELECT COUNT(*) as count FROM invoices 
       WHERE EXTRACT(YEAR FROM created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
-    `;
-    const { rows } = await this.db.query(query);
-    const count = parseInt(rows[0].count, 10) + 1;
+    `);
+    const count = parseInt((result[0] as any).count, 10) + 1;
     const year = new Date().getFullYear();
     return `INV-${year}-${count.toString().padStart(5, "0")}`;
   }
@@ -73,97 +85,87 @@ export class InvoiceRepository {
     notes?: string;
     createdBy?: string;
   }): Promise<InvoiceWithDetails> {
-    const client = await this.db.connect();
+    // Calculate amounts
+    const subtotal = data.items.reduce(
+      (sum, item) => sum + item.quantity * item.unitPrice,
+      0
+    );
+    const taxRate = data.taxRate || 0;
+    const taxAmount = subtotal * (taxRate / 100);
+    const discountAmount = data.discountAmount || 0;
+    const totalAmount = subtotal + taxAmount - discountAmount;
 
-    try {
-      await client.query("BEGIN");
+    const invoiceNumber = await this.generateInvoiceNumber();
 
-      // Calculate amounts
-      const subtotal = data.items.reduce(
-        (sum, item) => sum + item.quantity * item.unitPrice,
-        0
-      );
-      const taxRate = data.taxRate || 0;
-      const taxAmount = subtotal * (taxRate / 100);
-      const discountAmount = data.discountAmount || 0;
-      const totalAmount = subtotal + taxAmount - discountAmount;
-
-      const invoiceNumber = await this.generateInvoiceNumber();
-
+    // Use Drizzle transaction
+    return await this.db.transaction(async (tx) => {
       // Create invoice
-      const invoiceQuery = `
-        INSERT INTO invoices (
-          patient_id, invoice_number, subtotal, tax_rate, tax_amount,
-          discount_amount, total_amount, due_date, notes, created_by
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        RETURNING *
-      `;
-      const invoiceResult = await client.query(invoiceQuery, [
-        data.patientId,
-        invoiceNumber,
-        subtotal,
-        taxRate,
-        taxAmount,
-        discountAmount,
-        totalAmount,
-        data.dueDate,
-        data.notes || null,
-        data.createdBy || null,
-      ]);
-
-      const invoice = invoiceResult.rows[0];
+      const [invoice] = await tx
+        .insert(invoices)
+        .values({
+          patientId: data.patientId,
+          invoiceNumber,
+          subtotal: subtotal.toString(),
+          taxRate: taxRate.toString(),
+          taxAmount: taxAmount.toString(),
+          discountAmount: discountAmount.toString(),
+          totalAmount: totalAmount.toString(),
+          dueDate: data.dueDate,
+          notes: data.notes || null,
+          createdBy: data.createdBy || null,
+        })
+        .returning();
 
       // Create invoice items
-      const itemsQuery = `
-        INSERT INTO invoice_items (invoice_id, treatment_id, description, quantity, unit_price)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING *
-      `;
-
       const items: InvoiceItemEntity[] = [];
       for (const item of data.items) {
-        const itemResult = await client.query(itemsQuery, [
-          invoice.id,
-          item.treatmentId || null,
-          item.description,
-          item.quantity,
-          item.unitPrice,
-        ]);
-        items.push(itemResult.rows[0]);
+        const [createdItem] = await tx
+          .insert(invoiceItems)
+          .values({
+            invoiceId: invoice.id,
+            treatmentId: item.treatmentId || null,
+            description: item.description,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice.toString(),
+          })
+          .returning();
+        items.push(this.mapItemToEntity(createdItem));
       }
 
-      await client.query("COMMIT");
-
-      return { ...invoice, items };
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+      return { ...this.mapToEntity(invoice), items };
+    });
   }
 
   async findById(id: string): Promise<InvoiceWithDetails | null> {
-    const query = `
-      SELECT i.*, 
-             p.name as patient_name,
-             p.email as patient_email,
-             p.phone as patient_phone,
-             u.name as created_by_name
-      FROM invoices i
-      LEFT JOIN patients p ON i.patient_id = p.id
-      LEFT JOIN users u ON i.created_by = u.id
-      WHERE i.id = $1
-    `;
-    const { rows } = await this.db.query(query, [id]);
+    const result = await this.db
+      .select({
+        invoice: invoices,
+        patientName: patients.name,
+        patientEmail: patients.email,
+        patientPhone: patients.phone,
+        createdByName: users.name,
+      })
+      .from(invoices)
+      .leftJoin(patients, eq(invoices.patientId, patients.id))
+      .leftJoin(users, eq(invoices.createdBy, users.id))
+      .where(eq(invoices.id, id))
+      .limit(1);
 
-    if (!rows[0]) return null;
+    if (!result.length) return null;
 
-    const itemsQuery = "SELECT * FROM invoice_items WHERE invoice_id = $1";
-    const itemsResult = await this.db.query(itemsQuery, [id]);
+    const items = await this.db
+      .select()
+      .from(invoiceItems)
+      .where(eq(invoiceItems.invoiceId, id));
 
-    return { ...rows[0], items: itemsResult.rows };
+    return {
+      ...this.mapToEntity(result[0].invoice),
+      patient_name: result[0].patientName || undefined,
+      patient_email: result[0].patientEmail || undefined,
+      patient_phone: result[0].patientPhone || undefined,
+      created_by_name: result[0].createdByName || undefined,
+      items: items.map((i) => this.mapItemToEntity(i)),
+    };
   }
 
   async findAll(
@@ -177,82 +179,82 @@ export class InvoiceRepository {
       overdue?: boolean;
     } = {}
   ): Promise<{ invoices: InvoiceWithDetails[]; total: number }> {
-    let query = `
-      SELECT i.*, 
-             p.name as patient_name,
-             p.email as patient_email,
-             p.phone as patient_phone,
-             u.name as created_by_name
-      FROM invoices i
-      LEFT JOIN patients p ON i.patient_id = p.id
-      LEFT JOIN users u ON i.created_by = u.id
-      WHERE 1=1
-    `;
-    let countQuery = "SELECT COUNT(*) FROM invoices i WHERE 1=1";
-    const params: any[] = [];
-    let paramIndex = 1;
+    const conditions = [];
 
     if (filters.patientId) {
-      query += ` AND i.patient_id = $${paramIndex}`;
-      countQuery += ` AND i.patient_id = $${paramIndex}`;
-      params.push(filters.patientId);
-      paramIndex++;
+      conditions.push(eq(invoices.patientId, filters.patientId));
     }
-
     if (filters.status) {
-      query += ` AND i.status = $${paramIndex}`;
-      countQuery += ` AND i.status = $${paramIndex}`;
-      params.push(filters.status);
-      paramIndex++;
+      conditions.push(eq(invoices.status, filters.status));
     }
-
     if (filters.startDate) {
-      query += ` AND i.issue_date >= $${paramIndex}`;
-      countQuery += ` AND i.issue_date >= $${paramIndex}`;
-      params.push(filters.startDate);
-      paramIndex++;
+      conditions.push(gte(invoices.issueDate, filters.startDate));
     }
-
     if (filters.endDate) {
-      query += ` AND i.issue_date <= $${paramIndex}`;
-      countQuery += ` AND i.issue_date <= $${paramIndex}`;
-      params.push(filters.endDate);
-      paramIndex++;
+      conditions.push(lte(invoices.issueDate, filters.endDate));
     }
-
     if (filters.overdue) {
-      query += ` AND i.due_date < CURRENT_DATE AND i.status NOT IN ('paid', 'cancelled', 'refunded')`;
-      countQuery += ` AND i.due_date < CURRENT_DATE AND i.status NOT IN ('paid', 'cancelled', 'refunded')`;
+      conditions.push(
+        and(
+          lt(invoices.dueDate, sql`CURRENT_DATE`),
+          notInArray(invoices.status, ["paid", "cancelled", "refunded"])
+        )!
+      );
     }
 
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
     const offset = (page - 1) * limit;
-    query += ` ORDER BY i.created_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
-    params.push(limit, offset);
 
-    const [invoicesResult, countResult] = await Promise.all([
-      this.db.query(query, params),
-      this.db.query(countQuery, params.slice(0, -2)),
+    const [invoicesList, [{ value: total }]] = await Promise.all([
+      this.db
+        .select({
+          invoice: invoices,
+          patientName: patients.name,
+          patientEmail: patients.email,
+          patientPhone: patients.phone,
+          createdByName: users.name,
+        })
+        .from(invoices)
+        .leftJoin(patients, eq(invoices.patientId, patients.id))
+        .leftJoin(users, eq(invoices.createdBy, users.id))
+        .where(whereClause)
+        .orderBy(desc(invoices.createdAt))
+        .limit(limit)
+        .offset(offset),
+      this.db.select({ value: count() }).from(invoices).where(whereClause),
     ]);
 
     return {
-      invoices: invoicesResult.rows,
-      total: parseInt(countResult.rows[0].count, 10),
+      invoices: invoicesList.map((i) => ({
+        ...this.mapToEntity(i.invoice),
+        patient_name: i.patientName || undefined,
+        patient_email: i.patientEmail || undefined,
+        patient_phone: i.patientPhone || undefined,
+        created_by_name: i.createdByName || undefined,
+      })),
+      total: Number(total),
     };
   }
 
   async findByPatientId(patientId: string): Promise<InvoiceWithDetails[]> {
-    const query = `
-      SELECT i.*, 
-             p.name as patient_name,
-             p.email as patient_email,
-             p.phone as patient_phone
-      FROM invoices i
-      LEFT JOIN patients p ON i.patient_id = p.id
-      WHERE i.patient_id = $1
-      ORDER BY i.created_at DESC
-    `;
-    const { rows } = await this.db.query(query, [patientId]);
-    return rows;
+    const result = await this.db
+      .select({
+        invoice: invoices,
+        patientName: patients.name,
+        patientEmail: patients.email,
+        patientPhone: patients.phone,
+      })
+      .from(invoices)
+      .leftJoin(patients, eq(invoices.patientId, patients.id))
+      .where(eq(invoices.patientId, patientId))
+      .orderBy(desc(invoices.createdAt));
+
+    return result.map((i) => ({
+      ...this.mapToEntity(i.invoice),
+      patient_name: i.patientName || undefined,
+      patient_email: i.patientEmail || undefined,
+      patient_phone: i.patientPhone || undefined,
+    }));
   }
 
   async update(
@@ -265,45 +267,27 @@ export class InvoiceRepository {
       status?: InvoiceStatus;
     }
   ): Promise<InvoiceEntity | null> {
-    const fields: string[] = [];
-    const values: any[] = [];
-    let paramIndex = 1;
+    const updateData: Record<string, any> = {};
 
-    if (updates.taxRate !== undefined) {
-      fields.push(`tax_rate = $${paramIndex++}`);
-      values.push(updates.taxRate);
-    }
-    if (updates.discountAmount !== undefined) {
-      fields.push(`discount_amount = $${paramIndex++}`);
-      values.push(updates.discountAmount);
-    }
-    if (updates.dueDate !== undefined) {
-      fields.push(`due_date = $${paramIndex++}`);
-      values.push(updates.dueDate);
-    }
-    if (updates.notes !== undefined) {
-      fields.push(`notes = $${paramIndex++}`);
-      values.push(updates.notes);
-    }
-    if (updates.status !== undefined) {
-      fields.push(`status = $${paramIndex++}`);
-      values.push(updates.status);
-    }
+    if (updates.taxRate !== undefined)
+      updateData.taxRate = updates.taxRate.toString();
+    if (updates.discountAmount !== undefined)
+      updateData.discountAmount = updates.discountAmount.toString();
+    if (updates.dueDate !== undefined) updateData.dueDate = updates.dueDate;
+    if (updates.notes !== undefined) updateData.notes = updates.notes;
+    if (updates.status !== undefined) updateData.status = updates.status;
 
-    if (fields.length === 0) return this.findById(id);
+    if (Object.keys(updateData).length === 0) return this.findById(id) as any;
 
-    fields.push(`updated_at = CURRENT_TIMESTAMP`);
-    values.push(id);
+    updateData.updatedAt = sql`CURRENT_TIMESTAMP`;
 
-    const query = `
-      UPDATE invoices 
-      SET ${fields.join(", ")}
-      WHERE id = $${paramIndex}
-      RETURNING *
-    `;
+    const [updated] = await this.db
+      .update(invoices)
+      .set(updateData)
+      .where(eq(invoices.id, id))
+      .returning();
 
-    const { rows } = await this.db.query(query, values);
-    return rows[0] || null;
+    return updated ? this.mapToEntity(updated) : null;
   }
 
   async recordPayment(
@@ -329,35 +313,25 @@ export class InvoiceRepository {
       newStatus = "partial";
     }
 
-    const query = `
-      UPDATE invoices 
-      SET paid_amount = $1, 
-          status = $2::text, 
-          payment_method = $3, 
-          payment_reference = $4,
-          paid_date = CASE WHEN $2::text = 'paid' THEN CURRENT_DATE ELSE paid_date END,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = $5
-      RETURNING *
-    `;
+    const [updated] = await this.db
+      .update(invoices)
+      .set({
+        paidAmount: newPaidAmount.toString(),
+        status: newStatus,
+        paymentMethod: payment.paymentMethod,
+        paymentReference: payment.paymentReference || null,
+        paidDate: newStatus === "paid" ? sql`CURRENT_DATE` : undefined,
+        updatedAt: sql`CURRENT_TIMESTAMP`,
+      })
+      .where(eq(invoices.id, id))
+      .returning();
 
-    const { rows } = await this.db.query(query, [
-      newPaidAmount,
-      newStatus,
-      payment.paymentMethod,
-      payment.paymentReference || null,
-      id,
-    ]);
-
-    return rows[0] || null;
+    return updated ? this.mapToEntity(updated) : null;
   }
 
   async delete(id: string): Promise<boolean> {
-    const { rowCount } = await this.db.query(
-      "DELETE FROM invoices WHERE id = $1",
-      [id]
-    );
-    return (rowCount ?? 0) > 0;
+    const result = await this.db.delete(invoices).where(eq(invoices.id, id));
+    return result.count > 0;
   }
 
   async getStats(): Promise<{
@@ -368,7 +342,7 @@ export class InvoiceRepository {
     overdueCount: number;
     pendingCount: number;
   }> {
-    const query = `
+    const result = await this.db.execute(sql`
       SELECT 
         COALESCE(SUM(paid_amount), 0) as total_revenue,
         COALESCE(SUM(CASE WHEN EXTRACT(MONTH FROM paid_date) = EXTRACT(MONTH FROM CURRENT_DATE) 
@@ -380,15 +354,16 @@ export class InvoiceRepository {
         COUNT(*) FILTER (WHERE due_date < CURRENT_DATE AND status NOT IN ('paid', 'cancelled', 'refunded')) as overdue_count,
         COUNT(*) FILTER (WHERE status IN ('pending', 'partial')) as pending_count
       FROM invoices
-    `;
-    const { rows } = await this.db.query(query);
+    `);
+
+    const row = result[0] as any;
     return {
-      totalRevenue: parseFloat(rows[0].total_revenue) || 0,
-      monthlyRevenue: parseFloat(rows[0].monthly_revenue) || 0,
-      pendingAmount: parseFloat(rows[0].pending_amount) || 0,
-      overdueAmount: parseFloat(rows[0].overdue_amount) || 0,
-      overdueCount: parseInt(rows[0].overdue_count, 10) || 0,
-      pendingCount: parseInt(rows[0].pending_count, 10) || 0,
+      totalRevenue: parseFloat(row.total_revenue) || 0,
+      monthlyRevenue: parseFloat(row.monthly_revenue) || 0,
+      pendingAmount: parseFloat(row.pending_amount) || 0,
+      overdueAmount: parseFloat(row.overdue_amount) || 0,
+      overdueCount: parseInt(row.overdue_count, 10) || 0,
+      pendingCount: parseInt(row.pending_count, 10) || 0,
     };
   }
 
@@ -402,22 +377,64 @@ export class InvoiceRepository {
       invoiceCount: number;
     }>
   > {
-    const query = `
+    const result = await this.db.execute(sql`
       SELECT 
         TO_CHAR(paid_date, 'YYYY-MM-DD') as date,
         COALESCE(SUM(paid_amount), 0) as revenue,
         COUNT(*) as invoice_count
       FROM invoices
-      WHERE paid_date BETWEEN $1 AND $2
+      WHERE paid_date BETWEEN ${startDate} AND ${endDate}
         AND status = 'paid'
       GROUP BY TO_CHAR(paid_date, 'YYYY-MM-DD')
       ORDER BY date ASC
-    `;
-    const { rows } = await this.db.query(query, [startDate, endDate]);
-    return rows.map((row) => ({
+    `);
+
+    return (result as any[]).map((row) => ({
       date: row.date,
       revenue: parseFloat(row.revenue),
       invoiceCount: parseInt(row.invoice_count, 10),
     }));
+  }
+
+  private mapToEntity(invoice: typeof invoices.$inferSelect): InvoiceEntity {
+    return {
+      id: invoice.id,
+      patient_id: invoice.patientId,
+      invoice_number: invoice.invoiceNumber,
+      subtotal: parseFloat(invoice.subtotal),
+      tax_rate: parseFloat(invoice.taxRate ?? "0"),
+      tax_amount: parseFloat(invoice.taxAmount ?? "0"),
+      discount_amount: parseFloat(invoice.discountAmount ?? "0"),
+      total_amount: parseFloat(invoice.totalAmount),
+      paid_amount: parseFloat(invoice.paidAmount ?? "0"),
+      balance: parseFloat(invoice.balance ?? "0"),
+      status: invoice.status,
+      issue_date: new Date(invoice.issueDate),
+      due_date: new Date(invoice.dueDate),
+      paid_date: invoice.paidDate ? new Date(invoice.paidDate) : null,
+      payment_method: invoice.paymentMethod,
+      payment_reference: invoice.paymentReference,
+      insurance_claim_id: invoice.insuranceClaimId,
+      insurance_amount: parseFloat(invoice.insuranceAmount ?? "0"),
+      notes: invoice.notes,
+      created_by: invoice.createdBy,
+      created_at: invoice.createdAt!,
+      updated_at: invoice.updatedAt!,
+    };
+  }
+
+  private mapItemToEntity(
+    item: typeof invoiceItems.$inferSelect
+  ): InvoiceItemEntity {
+    return {
+      id: item.id,
+      invoice_id: item.invoiceId,
+      treatment_id: item.treatmentId,
+      description: item.description,
+      quantity: item.quantity,
+      unit_price: parseFloat(item.unitPrice),
+      total: parseFloat(item.total ?? "0"),
+      created_at: item.createdAt!,
+    };
   }
 }
