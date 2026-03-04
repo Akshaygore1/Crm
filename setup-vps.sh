@@ -178,10 +178,10 @@ log "Running database migrations..."
 sleep 5  # Give DB a bit more time to be fully ready
 
 # Run migrations inside the API container
-if docker exec healthcare-crm-api pnpm migrate:up; then
+if docker exec healthcare-crm-api bun run db:migrate; then
     log "Database migrations completed successfully"
 else
-    warn "Migration failed. You may need to run manually: docker exec healthcare-crm-api pnpm migrate:up"
+    warn "Migration failed. You may need to run manually: docker exec healthcare-crm-api bun run db:migrate"
 fi
 
 #######################################
@@ -216,7 +216,7 @@ echo "  View API logs:    docker logs healthcare-crm-api -f"
 echo "  Restart:          cd $APP_DIR && docker compose -f docker-compose.prod.yml restart"
 echo "  Stop:             cd $APP_DIR && docker compose -f docker-compose.prod.yml down"
 echo "  Rebuild:          cd $APP_DIR && docker compose -f docker-compose.prod.yml up -d --build"
-echo "  Run migrations:   docker exec healthcare-crm-api pnpm migrate:up"
+echo "  Run migrations:   docker exec healthcare-crm-api bun run db:migrate"
 echo "  Database backup:  docker exec healthcare-crm-db pg_dump -U $DB_USER $DB_NAME > backup.sql"
 echo ""
 echo "Next steps:"

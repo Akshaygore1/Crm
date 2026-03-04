@@ -3,8 +3,8 @@ version: "3.8"
 services:
   api:
     build:
-      context: .
-      dockerfile: apps/api/Dockerfile
+      context: ./backend
+      dockerfile: Dockerfile
     container_name: healthcare-crm-api
     restart: unless-stopped
     environment:
@@ -19,8 +19,8 @@ services:
 
   web:
     build:
-      context: .
-      dockerfile: apps/web/Dockerfile
+      context: ./frontend
+      dockerfile: Dockerfile
       args:
         VITE_API_URL: /api
     container_name: healthcare-crm-web
