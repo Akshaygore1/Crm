@@ -29,7 +29,16 @@ import { useMedicines } from "@/lib/hooks/useMedicines";
 import { usePatients } from "@/lib/hooks/usePatients";
 import { useTreatments } from "@/lib/hooks/useTreatments";
 import type { PrescriptionWithDetails, Medicine } from "@/types";
-import { Loader2, Search, Plus, Trash2, Pill } from "lucide-react";
+import { 
+  Loader2, 
+  Search, 
+  Trash2, 
+  Pill, 
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  Clock,
+} from "lucide-react";
 import { toast } from "sonner";
 
 const medicineSchema = z.object({
@@ -73,6 +82,14 @@ const formatTimingDisplay = (
   return `${morning ? "1" : "0"}-${afternoon ? "1" : "0"}-${evening ? "1" : "0"}-${night ? "1" : "0"}`;
 };
 
+// Quick timing presets
+const TIMING_PRESETS = [
+  { label: "1-0-1 (BID)", pattern: { morning: true, afternoon: false, evening: true, night: false } },
+  { label: "1-1-1 (TID)", pattern: { morning: true, afternoon: true, evening: true, night: false } },
+  { label: "0-0-1 (HS)", pattern: { morning: false, afternoon: false, evening: false, night: true } },
+  { label: "1-0-0 (QD)", pattern: { morning: true, afternoon: false, evening: false, night: false } },
+];
+
 export function PrescriptionFormDialog({
   open,
   onOpenChange,
@@ -84,8 +101,14 @@ export function PrescriptionFormDialog({
 
   const [patientSearch, setPatientSearch] = useState("");
   const [medicineSearch, setMedicineSearch] = useState("");
-  const { data: patientsData } = usePatients({ search: patientSearch });
-  const { data: medicinesData } = useMedicines({ search: medicineSearch, isActive: true });
+  const [expandedCards, setExpandedCards] = useState<Set<number>>(new Set([0]));
+  const [activeTimingCard, setActiveTimingCard] = useState<number | null>(null);
+  
+  const { data: patientsData, isLoading: isLoadingPatients } = usePatients({ search: patientSearch });
+  const { data: medicinesData, isLoading: isLoadingMedicines } = useMedicines({ 
+    search: medicineSearch, 
+    isActive: true 
+  });
   const { data: treatmentsData } = useTreatments();
 
   const patients = patientsData?.data || [];
@@ -166,6 +189,8 @@ export function PrescriptionFormDialog({
           },
         ],
       });
+      // Expand all cards when editing
+      setExpandedCards(new Set(prescription.medicines?.map((_, i) => i) || [0]));
     } else {
       reset({
         patientId: "",
@@ -189,6 +214,7 @@ export function PrescriptionFormDialog({
           },
         ],
       });
+      setExpandedCards(new Set([0]));
     }
   }, [prescription, reset]);
 
@@ -222,24 +248,17 @@ export function PrescriptionFormDialog({
     }
   };
 
-  const handleMedicineSelect = (index: number, medicine: Medicine) => {
-    setValue(`medicines.${index}.medicineId`, medicine.id);
-    setValue(`medicines.${index}.medicineName`, medicine.name);
-    // Set default dosage based on form
-    const defaultDosage = medicine.form === "tablet" || medicine.form === "capsule" 
-      ? "1 tablet" 
-      : medicine.form === "syrup" 
-        ? "5ml" 
-        : "As directed";
-    setValue(`medicines.${index}.dosage`, defaultDosage);
-    setMedicineSearch("");
-  };
-
-  const addMedicine = () => {
+  const handleMedicineSelect = (medicine: Medicine) => {
+    // Add new medicine card with the selected medicine
+    const newIndex = fields.length;
     append({
-      medicineId: "",
-      medicineName: "",
-      dosage: "",
+      medicineId: medicine.id,
+      medicineName: medicine.name,
+      dosage: medicine.form === "tablet" || medicine.form === "capsule" 
+        ? "1 tablet" 
+        : medicine.form === "syrup" 
+          ? "5ml" 
+          : "As directed",
       morning: true,
       afternoon: false,
       evening: true,
@@ -248,11 +267,41 @@ export function PrescriptionFormDialog({
       durationDays: 5,
       instructions: "",
     });
+    
+    // Expand the new card
+    setExpandedCards(prev => new Set([...prev, newIndex]));
+    setMedicineSearch("");
+  };
+
+  const toggleCardExpanded = (index: number) => {
+    setExpandedCards(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(index)) {
+        newSet.delete(index);
+      } else {
+        newSet.add(index);
+      }
+      return newSet;
+    });
+  };
+
+  const applyTimingPreset = (index: number, pattern: typeof TIMING_PRESETS[0]["pattern"]) => {
+    setValue(`medicines.${index}.morning`, pattern.morning);
+    setValue(`medicines.${index}.afternoon`, pattern.afternoon);
+    setValue(`medicines.${index}.evening`, pattern.evening);
+    setValue(`medicines.${index}.night`, pattern.night);
+    setActiveTimingCard(null);
   };
 
   const watchPatientId = watch("patientId");
   const watchTreatmentId = watch("treatmentId");
   const watchMedicines = watch("medicines");
+
+  // Check if a medicine card is completed
+  const isMedicineComplete = (index: number) => {
+    const medicine = watchMedicines?.[index];
+    return medicine?.medicineName && medicine?.dosage && medicine?.durationDays > 0;
+  };
 
   // When a treatment is selected, auto-fill diagnosis
   useEffect(() => {
@@ -266,6 +315,9 @@ export function PrescriptionFormDialog({
       }
     }
   }, [watchTreatmentId, treatments, setValue]);
+
+  // Find selected patient for display
+  const selectedPatient = patients.find((p) => p.id === watchPatientId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -291,33 +343,71 @@ export function PrescriptionFormDialog({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Patient *</Label>
-                {!isEditing && (
-                  <div className="relative mb-2">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                    <Input
-                      placeholder="Search patients..."
-                      value={patientSearch}
-                      onChange={(e) => setPatientSearch(e.target.value)}
-                      className="pl-10"
-                    />
-                  </div>
+                {isEditing ? (
+                  <Input
+                    value={selectedPatient?.name || "Loading..."}
+                    disabled
+                    className="bg-sage-50"
+                  />
+                ) : (
+                  <>
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                      <Input
+                        placeholder="Search patients..."
+                        value={patientSearch}
+                        onChange={(e) => setPatientSearch(e.target.value)}
+                        className="pl-10"
+                      />
+                    </div>
+                    {patientSearch && !isLoadingPatients && patients && (
+                      <div className="border border-sage-200 rounded-md max-h-40 overflow-y-auto">
+                        {patients.length === 0 ? (
+                          <div className="px-3 py-2 text-sm text-sage-500">
+                            No patients found
+                          </div>
+                        ) : (
+                          patients.map((patient) => (
+                            <button
+                              key={patient.id}
+                              type="button"
+                              onClick={() => {
+                                setValue("patientId", patient.id);
+                                setPatientSearch("");
+                              }}
+                              className="w-full px-3 py-2 text-left text-sm hover:bg-sage-50 border-b border-sage-100 last:border-0"
+                            >
+                              <div className="font-medium">{patient.name}</div>
+                              <div className="text-sage-500 text-xs">
+                                {patient.phone}
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                    {watchPatientId && !patientSearch && (
+                      <div className="flex items-center justify-between px-3 py-2 bg-sage-50 rounded-md">
+                        <div>
+                          <div className="font-medium text-sm">
+                            {selectedPatient?.name}
+                          </div>
+                          <div className="text-xs text-sage-500">
+                            {selectedPatient?.phone}
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setValue("patientId", "")}
+                        >
+                          Change
+                        </Button>
+                      </div>
+                    )}
+                  </>
                 )}
-                <Select
-                  value={watchPatientId}
-                  onValueChange={(value) => setValue("patientId", value)}
-                  disabled={isEditing}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select patient" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {patients.map((patient) => (
-                      <SelectItem key={patient.id} value={patient.id}>
-                        {patient.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
                 {errors.patientId && (
                   <p className="text-sm text-red-500">
                     {errors.patientId.message}
@@ -391,18 +481,14 @@ export function PrescriptionFormDialog({
           {/* Medicines */}
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-sage-200 pb-2">
-              <h3 className="text-sm font-semibold text-sage-900">
-                Medicines
-              </h3>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={addMedicine}
-              >
-                <Plus className="h-4 w-4 mr-1" />
-                Add Medicine
-              </Button>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-sage-900">
+                  Medicines
+                </h3>
+                <span className="px-2 py-0.5 bg-sage-100 text-sage-700 text-xs font-medium rounded">
+                  {fields.length}
+                </span>
+              </div>
             </div>
 
             {errors.medicines && !Array.isArray(errors.medicines) && (
@@ -413,11 +499,14 @@ export function PrescriptionFormDialog({
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
               <Input
-                placeholder="Search medicines to add..."
+                placeholder="Search and add medicine..."
                 value={medicineSearch}
                 onChange={(e) => setMedicineSearch(e.target.value)}
                 className="pl-10"
               />
+              {isLoadingMedicines && (
+                <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-gray-500" />
+              )}
               {medicineSearch && medicines.length > 0 && (
                 <div className="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-md shadow-lg max-h-48 overflow-y-auto">
                   {medicines.slice(0, 10).map((medicine) => (
@@ -425,7 +514,7 @@ export function PrescriptionFormDialog({
                       key={medicine.id}
                       type="button"
                       className="w-full px-4 py-2 text-left hover:bg-sage-50 flex items-center gap-2"
-                      onClick={() => handleMedicineSelect(fields.length - 1, medicine)}
+                      onClick={() => handleMedicineSelect(medicine)}
                     >
                       <Pill className="h-4 w-4 text-sage-500" />
                       <div>
@@ -445,167 +534,253 @@ export function PrescriptionFormDialog({
               )}
             </div>
 
+            {/* Quick Timing Presets */}
+            {activeTimingCard !== null && (
+              <div className="flex items-center gap-2 p-3 bg-sage-50 rounded-md border border-sage-200">
+                <Clock className="h-4 w-4 text-sage-600" />
+                <span className="text-sm font-medium text-sage-700">Quick Timing:</span>
+                {TIMING_PRESETS.map((preset, i) => (
+                  <Button
+                    key={i}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => applyTimingPreset(activeTimingCard, preset.pattern)}
+                    className="text-xs"
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+
             {/* Medicine List */}
-            <div className="space-y-4">
-              {fields.map((field, index) => (
-                <div
-                  key={field.id}
-                  className="border border-sage-200 rounded-lg p-4 space-y-4 bg-sage-50/50"
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-2">
-                      <Pill className="h-5 w-5 text-sage-600" />
-                      <span className="font-medium text-sage-900">
-                        Medicine {index + 1}
-                      </span>
-                    </div>
-                    {fields.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => remove(index)}
-                        className="text-red-500 hover:text-red-700 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    )}
-                  </div>
+            <div className="space-y-3">
+              {fields.map((field, index) => {
+                const isExpanded = expandedCards.has(index);
+                const isComplete = isMedicineComplete(index);
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="space-y-2">
-                      <Label>Medicine Name *</Label>
-                      <Input
-                        {...register(`medicines.${index}.medicineName`)}
-                        placeholder="e.g., Dolo 650"
-                      />
-                      {errors.medicines?.[index]?.medicineName && (
-                        <p className="text-sm text-red-500">
-                          {errors.medicines[index]?.medicineName?.message}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label>Dosage *</Label>
-                      <Input
-                        {...register(`medicines.${index}.dosage`)}
-                        placeholder="e.g., 1 tablet, 5ml"
-                      />
-                      {errors.medicines?.[index]?.dosage && (
-                        <p className="text-sm text-red-500">
-                          {errors.medicines[index]?.dosage?.message}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label>Duration (days) *</Label>
-                      <Input
-                        type="number"
-                        min="1"
-                        {...register(`medicines.${index}.durationDays`)}
-                      />
-                      {errors.medicines?.[index]?.durationDays && (
-                        <p className="text-sm text-red-500">
-                          {errors.medicines[index]?.durationDays?.message}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Timing Selection */}
-                  <div className="space-y-2">
-                    <Label>Timing (Indian Format: M-A-E-N)</Label>
-                    <div className="flex flex-wrap items-center gap-4">
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id={`morning-${index}`}
-                          checked={watchMedicines?.[index]?.morning}
-                          onCheckedChange={(checked) =>
-                            setValue(`medicines.${index}.morning`, !!checked)
-                          }
-                        />
-                        <Label htmlFor={`morning-${index}`} className="text-sm font-normal">
-                          Morning
-                        </Label>
+                return (
+                  <div
+                    key={field.id}
+                    className="border border-sage-200 rounded-lg overflow-hidden bg-white transition-shadow hover:shadow-md"
+                  >
+                    {/* Card Header */}
+                    <div 
+                      className="flex items-center justify-between p-4 cursor-pointer hover:bg-sage-50"
+                      onClick={() => toggleCardExpanded(index)}
+                    >
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <Pill className="h-5 w-5 text-sage-600 flex-shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sage-900">#{index + 1}</span>
+                            {watchMedicines?.[index]?.medicineName ? (
+                              <span className="font-medium text-sage-900 truncate">
+                                {watchMedicines[index].medicineName}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400 italic">New medicine</span>
+                            )}
+                            {isComplete && (
+                              <CheckCircle2 className="h-4 w-4 text-green-500 flex-shrink-0" />
+                            )}
+                          </div>
+                          {watchMedicines?.[index]?.medicineName && (
+                            <div className="flex items-center gap-3 text-xs text-gray-500 mt-1">
+                              <span>{watchMedicines[index].dosage}</span>
+                              <span className="px-2 py-0.5 bg-sage-100 text-sage-700 rounded font-mono">
+                                {formatTimingDisplay(
+                                  watchMedicines[index].morning,
+                                  watchMedicines[index].afternoon,
+                                  watchMedicines[index].evening,
+                                  watchMedicines[index].night
+                                )}
+                              </span>
+                              <span>{watchMedicines[index].durationDays} days</span>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id={`afternoon-${index}`}
-                          checked={watchMedicines?.[index]?.afternoon}
-                          onCheckedChange={(checked) =>
-                            setValue(`medicines.${index}.afternoon`, !!checked)
-                          }
-                        />
-                        <Label htmlFor={`afternoon-${index}`} className="text-sm font-normal">
-                          Afternoon
-                        </Label>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id={`evening-${index}`}
-                          checked={watchMedicines?.[index]?.evening}
-                          onCheckedChange={(checked) =>
-                            setValue(`medicines.${index}.evening`, !!checked)
-                          }
-                        />
-                        <Label htmlFor={`evening-${index}`} className="text-sm font-normal">
-                          Evening
-                        </Label>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id={`night-${index}`}
-                          checked={watchMedicines?.[index]?.night}
-                          onCheckedChange={(checked) =>
-                            setValue(`medicines.${index}.night`, !!checked)
-                          }
-                        />
-                        <Label htmlFor={`night-${index}`} className="text-sm font-normal">
-                          Night
-                        </Label>
-                      </div>
-                      <div className="ml-4 px-3 py-1 bg-sage-200 rounded text-sm font-mono text-sage-800">
-                        {formatTimingDisplay(
-                          watchMedicines?.[index]?.morning || false,
-                          watchMedicines?.[index]?.afternoon || false,
-                          watchMedicines?.[index]?.evening || false,
-                          watchMedicines?.[index]?.night || false
+                      <div className="flex items-center gap-2">
+                        {fields.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              remove(index);
+                              setExpandedCards(prev => {
+                                const newSet = new Set(prev);
+                                newSet.delete(index);
+                                return newSet;
+                              });
+                            }}
+                            className="text-red-500 hover:text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                        {isExpanded ? (
+                          <ChevronUp className="h-5 w-5 text-gray-400" />
+                        ) : (
+                          <ChevronDown className="h-5 w-5 text-gray-400" />
                         )}
                       </div>
                     </div>
-                  </div>
 
-                  {/* Before/After Food */}
-                  <div className="flex items-center gap-4">
-                    <div className="flex items-center space-x-2">
-                      <Checkbox
-                        id={`beforeFood-${index}`}
-                        checked={watchMedicines?.[index]?.beforeFood}
-                        onCheckedChange={(checked) =>
-                          setValue(`medicines.${index}.beforeFood`, !!checked)
-                        }
-                      />
-                      <Label htmlFor={`beforeFood-${index}`} className="text-sm font-normal">
-                        Before Food
-                      </Label>
-                    </div>
-                    <span className="text-sm text-sage-500">
-                      {watchMedicines?.[index]?.beforeFood ? "Before meals" : "After meals"}
-                    </span>
-                  </div>
+                    {/* Card Body - Collapsible */}
+                    {isExpanded && (
+                      <div className="p-4 pt-0 space-y-4 border-t border-sage-100">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <div className="space-y-2">
+                            <Label>Medicine Name *</Label>
+                            <Input
+                              {...register(`medicines.${index}.medicineName`)}
+                              placeholder="e.g., Dolo 650"
+                            />
+                            {errors.medicines?.[index]?.medicineName && (
+                              <p className="text-sm text-red-500">
+                                {errors.medicines[index]?.medicineName?.message}
+                              </p>
+                            )}
+                          </div>
 
-                  {/* Instructions */}
-                  <div className="space-y-2">
-                    <Label>Special Instructions</Label>
-                    <Input
-                      {...register(`medicines.${index}.instructions`)}
-                      placeholder="e.g., Take with warm water"
-                    />
+                          <div className="space-y-2">
+                            <Label>Dosage *</Label>
+                            <Input
+                              {...register(`medicines.${index}.dosage`)}
+                              placeholder="e.g., 1 tablet, 5ml"
+                            />
+                            {errors.medicines?.[index]?.dosage && (
+                              <p className="text-sm text-red-500">
+                                {errors.medicines[index]?.dosage?.message}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="space-y-2">
+                            <Label>Duration (days) *</Label>
+                            <Input
+                              type="number"
+                              min="1"
+                              {...register(`medicines.${index}.durationDays`)}
+                            />
+                            {errors.medicines?.[index]?.durationDays && (
+                              <p className="text-sm text-red-500">
+                                {errors.medicines[index]?.durationDays?.message}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Timing Selection */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <Label>Timing (Indian Format: M-A-E-N)</Label>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setActiveTimingCard(activeTimingCard === index ? null : index)}
+                              className="text-xs text-sage-600"
+                            >
+                              {activeTimingCard === index ? "Hide" : "Show"} quick select
+                            </Button>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4">
+                            <div className="flex items-center space-x-2">
+                              <Checkbox
+                                id={`morning-${index}`}
+                                checked={watchMedicines?.[index]?.morning}
+                                onCheckedChange={(checked) =>
+                                  setValue(`medicines.${index}.morning`, !!checked)
+                                }
+                              />
+                              <Label htmlFor={`morning-${index}`} className="text-sm font-normal">
+                                Morning
+                              </Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <Checkbox
+                                id={`afternoon-${index}`}
+                                checked={watchMedicines?.[index]?.afternoon}
+                                onCheckedChange={(checked) =>
+                                  setValue(`medicines.${index}.afternoon`, !!checked)
+                                }
+                              />
+                              <Label htmlFor={`afternoon-${index}`} className="text-sm font-normal">
+                                Afternoon
+                              </Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <Checkbox
+                                id={`evening-${index}`}
+                                checked={watchMedicines?.[index]?.evening}
+                                onCheckedChange={(checked) =>
+                                  setValue(`medicines.${index}.evening`, !!checked)
+                                }
+                              />
+                              <Label htmlFor={`evening-${index}`} className="text-sm font-normal">
+                                Evening
+                              </Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <Checkbox
+                                id={`night-${index}`}
+                                checked={watchMedicines?.[index]?.night}
+                                onCheckedChange={(checked) =>
+                                  setValue(`medicines.${index}.night`, !!checked)
+                                }
+                              />
+                              <Label htmlFor={`night-${index}`} className="text-sm font-normal">
+                                Night
+                              </Label>
+                            </div>
+                            <div className="ml-4 px-3 py-1 bg-sage-200 rounded text-sm font-mono text-sage-800">
+                              {formatTimingDisplay(
+                                watchMedicines?.[index]?.morning || false,
+                                watchMedicines?.[index]?.afternoon || false,
+                                watchMedicines?.[index]?.evening || false,
+                                watchMedicines?.[index]?.night || false
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Before/After Food */}
+                        <div className="flex items-center gap-4">
+                          <div className="flex items-center space-x-2">
+                            <Checkbox
+                              id={`beforeFood-${index}`}
+                              checked={watchMedicines?.[index]?.beforeFood}
+                              onCheckedChange={(checked) =>
+                                setValue(`medicines.${index}.beforeFood`, !!checked)
+                              }
+                            />
+                            <Label htmlFor={`beforeFood-${index}`} className="text-sm font-normal">
+                              Before Food
+                            </Label>
+                          </div>
+                          <span className="text-sm text-sage-500">
+                            {watchMedicines?.[index]?.beforeFood ? "Before meals" : "After meals"}
+                          </span>
+                        </div>
+
+                        {/* Instructions */}
+                        <div className="space-y-2">
+                          <Label>Special Instructions</Label>
+                          <Input
+                            {...register(`medicines.${index}.instructions`)}
+                            placeholder="e.g., Take with warm water"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
