@@ -6,16 +6,12 @@ A production-ready, full-stack healthcare CRM system built with modern technolog
 
 ```
 healthcare-crm/
-├── apps/
-│   ├── web/                    # React frontend (Vite + Tailwind + Framer Motion)
-│   └── api/                    # Express backend (Node.js + TypeScript + PostgreSQL)
-├── packages/
-│   ├── types/                  # Shared TypeScript types
-│   ├── tsconfig/               # Shared TypeScript configurations
-│   └── config/                 # Shared ESLint & Tailwind configs
-├── docker-compose.yml          # PostgreSQL + pgAdmin
-├── turbo.json                  # Turborepo configuration
-└── pnpm-workspace.yaml         # pnpm workspace configuration
+├── frontend/               # React frontend (Vite + Tailwind + Framer Motion)
+├── backend/                # Express backend (Node.js + TypeScript + PostgreSQL)
+├── docker-compose.yml      # PostgreSQL + pgAdmin
+├── docker-compose.prod.yml # Production Docker configuration
+├── nginx-proxy.conf        # Nginx configuration
+└── DEPLOYMENT.md           # Deployment documentation
 ```
 
 ## ✨ Features
@@ -50,7 +46,7 @@ healthcare-crm/
 ### Prerequisites
 
 - **Node.js** >= 18.0.0
-- **pnpm** >= 8.0.0
+- **Bun** (recommended) or **npm/pnpm/yarn**
 - **Docker** (for PostgreSQL)
 
 ### Installation
@@ -58,18 +54,24 @@ healthcare-crm/
 1. **Clone and install dependencies:**
 
    ```bash
+   git clone <repo-url> crm
    cd crm
-   pnpm install
+   
+   # Frontend
+   cd frontend && bun install
+   
+   # Backend
+   cd ../backend && bun install
    ```
 
 2. **Set up environment variables:**
 
    ```bash
    # Backend
-   cp apps/api/.env.example apps/api/.env
+   cp backend/.env.example backend/.env
 
    # Frontend
-   cp apps/web/.env.example apps/web/.env
+   cp frontend/.env.example frontend/.env
    ```
 
 3. **Start PostgreSQL database:**
@@ -78,66 +80,49 @@ healthcare-crm/
    docker-compose up -d
    ```
 
-   **Access pgAdmin:**
-   - URL: http://localhost:5050
-   - Email: `admin@crm.local`
-   - Password: `admin`
-
 4. **Run database migrations:**
 
    ```bash
-   pnpm --filter api db:push
-   ```
-
-   **Alternative:** Generate and apply migrations:
-
-   ```bash
-   pnpm --filter api db:generate  # Generate migration files
-   pnpm --filter api db:migrate   # Apply migrations
+   cd backend
+   bun run db:push
    ```
 
 5. **Start development servers:**
 
+   Run each in a separate terminal:
+
    ```bash
-   pnpm dev
+   # Terminal 1: Frontend
+   cd frontend && bun dev
+   
+   # Terminal 2: Backend
+   cd backend && bun dev
    ```
 
-   This will start:
    - **Frontend**: http://localhost:5173
    - **Backend API**: http://localhost:3001
    - **pgAdmin**: http://localhost:5050
 
 ## 📦 Available Scripts
 
-### Root Level
+### Backend (backend/)
 
 ```bash
-pnpm dev          # Start all apps in development mode
-pnpm build        # Build all apps for production
-pnpm lint         # Lint all packages
-pnpm type-check   # Type check all packages
-pnpm format       # Format code with Prettier
-pnpm clean        # Clean all build artifacts
+bun run dev           # Start API dev server
+bun run build         # Build API for production
+bun run start         # Start production server
+bun run db:push       # Push schema to database
+bun run db:generate   # Generate migration files
+bun run db:migrate    # Apply migrations
+bun run db:studio     # Open Drizzle Studio (database GUI)
 ```
 
-### Backend (apps/api)
+### Frontend (frontend/)
 
 ```bash
-pnpm --filter api dev           # Start API dev server
-pnpm --filter api build         # Build API for production
-pnpm --filter api start         # Start production server
-pnpm --filter api db:push       # Push schema to database
-pnpm --filter api db:generate   # Generate migration files
-pnpm --filter api db:migrate    # Apply migrations
-pnpm --filter api db:studio     # Open Drizzle Studio (database GUI)
-```
-
-### Frontend (apps/web)
-
-```bash
-pnpm --filter web dev      # Start frontend dev server
-pnpm --filter web build    # Build frontend for production
-pnpm --filter web preview  # Preview production build
+bun run dev      # Start frontend dev server
+bun run build    # Build frontend for production
+bun run preview  # Preview production build
 ```
 
 ## 🔑 API Endpoints
@@ -190,11 +175,11 @@ pnpm --filter web preview  # Preview production build
 
 This project uses **Drizzle ORM** for type-safe database operations:
 
-- **Schema**: `apps/api/src/db/schema.ts` - All table definitions
-- **Configuration**: `apps/api/drizzle.config.ts` - Drizzle Kit config
-- **Migrations**: Generated via `pnpm --filter api db:generate`
+- **Schema**: `backend/src/db/schema.ts` - All table definitions
+- **Configuration**: `backend/drizzle.config.ts` - Drizzle Kit config
+- **Migrations**: Generated via `bun run db:generate` in `backend/`
 
-See `apps/api/src/db/schema.ts` for the complete schema definition.
+See `backend/src/db/schema.ts` for the complete schema definition.
 
 ## 🎨 Design System
 
@@ -412,12 +397,11 @@ Role is embedded in every JWT token and validated on each request.
 
 ### Configuration Files
 
-- **Types**: `packages/types/src/user.ts` - Role type definitions
-- **Backend Auth**: `apps/api/src/middleware/auth.middleware.ts` - Authentication & authorization
-- **Backend Routes**: `apps/api/src/routes/*.routes.ts` - Protected route definitions
-- **Frontend Permissions**: `apps/web/src/lib/config/permissions.ts` - Role permissions matrix
-- **Frontend Hook**: `apps/web/src/lib/hooks/usePermissions.ts` - Permission utilities
-- **Database Migration**: `apps/api/migrations/009_update_users_roles.sql` - Role schema
+- **Backend Auth**: `backend/src/middleware/auth.middleware.ts` - Authentication & authorization
+- **Backend Routes**: `backend/src/routes/*.routes.ts` - Protected route definitions
+- **Frontend Permissions**: `frontend/src/lib/config/permissions.ts` - Role permissions matrix
+- **Frontend Hook**: `frontend/src/lib/hooks/usePermissions.ts` - Permission utilities
+- **Database Migration**: `backend/migrations/` - Role schema
 
 ### Creating Users with Roles
 

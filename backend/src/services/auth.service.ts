@@ -70,13 +70,15 @@ export class AuthService {
     }
 
     const accessToken = this.generateToken({
-      userId: user.id,
+      id: user.id,
+      userId: user.id, // Keep for backwards compatibility
       email: user.email,
       role: user.role,
     });
 
     const refreshToken = this.generateRefreshToken({
-      userId: user.id,
+      id: user.id,
+      userId: user.id, // Keep for backwards compatibility
       email: user.email,
       role: user.role,
     });
@@ -107,14 +109,15 @@ export class AuthService {
         process.env.JWT_REFRESH_SECRET!
       ) as any;
 
-      const user = await this.userRepository.findById(payload.userId);
+      const user = await this.userRepository.findById(payload.userId || payload.id);
 
       if (!user) {
         throw new UnauthorizedError("User not found");
       }
 
       const accessToken = this.generateToken({
-        userId: user.id,
+        id: user.id,
+        userId: user.id, // Keep for backwards compatibility
         email: user.email,
         role: user.role,
       });

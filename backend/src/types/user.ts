@@ -94,7 +94,8 @@ export interface AuthResponse {
 }
 
 export interface JWTPayload {
-  userId: string;
+  id: string;
+  userId: string; // Keep for backwards compatibility
   email: string;
   role: UserRole;
 }

@@ -23,6 +23,12 @@ const Appointments = lazy(() =>
 const Treatments = lazy(() =>
   import("./pages/Treatments").then((m) => ({ default: m.Treatments }))
 );
+const Prescriptions = lazy(() =>
+  import("./pages/Prescriptions").then((m) => ({ default: m.Prescriptions }))
+);
+const Medicines = lazy(() =>
+  import("./pages/Medicines").then((m) => ({ default: m.Medicines }))
+);
 const Invoices = lazy(() =>
   import("./pages/Invoices").then((m) => ({ default: m.Invoices }))
 );
@@ -97,6 +103,22 @@ function App() {
               element={
                 <Suspense fallback={<PageLoader />}>
                   <Treatments />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/prescriptions"
+              element={
+                <Suspense fallback={<PageLoader />}>
+                  <Prescriptions />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/medicines"
+              element={
+                <Suspense fallback={<PageLoader />}>
+                  <Medicines />
                 </Suspense>
               }
             />

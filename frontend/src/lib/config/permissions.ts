@@ -7,6 +7,8 @@ export const rolePermissions: Record<UserRole, string[]> = {
     "/patients",
     "/appointments",
     "/treatments",
+    "/prescriptions",
+    "/medicines",
     "/invoices",
     "/staff",
     "/departments",
@@ -18,6 +20,7 @@ export const rolePermissions: Record<UserRole, string[]> = {
     "/patients",
     "/appointments",
     "/treatments",
+    "/prescriptions",
     "/reports",
   ],
   receptionist: ["/dashboard", "/patients", "/appointments"],
@@ -60,6 +63,18 @@ export const navigationConfig: NavItem[] = [
     roles: ["admin", "doctor"],
   },
   {
+    name: "Prescriptions",
+    href: "/prescriptions",
+    icon: "FileText",
+    roles: ["admin", "doctor"],
+  },
+  {
+    name: "Medicines",
+    href: "/medicines",
+    icon: "Pill",
+    roles: ["admin"],
+  },
+  {
     name: "Invoices",
     href: "/invoices",
     icon: "FileText",
@@ -77,12 +92,12 @@ export const navigationConfig: NavItem[] = [
     icon: "Building2",
     roles: ["admin"],
   },
-  {
-    name: "Reports",
-    href: "/reports",
-    icon: "BarChart3",
-    roles: ["admin", "doctor", "billing"],
-  },
+  // {
+  //   name: "Reports",
+  //   href: "/reports",
+  //   icon: "BarChart3",
+  //   roles: ["admin", "doctor", "billing"],
+  // },
 ];
 
 // Check if a role has access to a specific route
@@ -93,7 +108,7 @@ export const hasRouteAccess = (role: UserRole, route: string): boolean => {
   // Check for exact match or if route starts with a permitted path
   return permissions.some(
     (permittedRoute) =>
-      route === permittedRoute || route.startsWith(`${permittedRoute}/`)
+      route === permittedRoute || route.startsWith(`${permittedRoute}/`),
   );
 };
 
@@ -111,6 +126,10 @@ export interface FeaturePermissions {
   canEditAppointments: boolean;
   canViewTreatments: boolean;
   canEditTreatments: boolean;
+  canViewPrescriptions: boolean;
+  canEditPrescriptions: boolean;
+  canViewMedicines: boolean;
+  canEditMedicines: boolean;
   canViewInvoices: boolean;
   canEditInvoices: boolean;
   canRecordPayments: boolean;
@@ -128,6 +147,10 @@ export const getFeaturePermissions = (role: UserRole): FeaturePermissions => {
     canEditAppointments: false,
     canViewTreatments: false,
     canEditTreatments: false,
+    canViewPrescriptions: false,
+    canEditPrescriptions: false,
+    canViewMedicines: false,
+    canEditMedicines: false,
     canViewInvoices: false,
     canEditInvoices: false,
     canRecordPayments: false,
@@ -146,6 +169,10 @@ export const getFeaturePermissions = (role: UserRole): FeaturePermissions => {
         canEditAppointments: true,
         canViewTreatments: true,
         canEditTreatments: true,
+        canViewPrescriptions: true,
+        canEditPrescriptions: true,
+        canViewMedicines: true,
+        canEditMedicines: true,
         canViewInvoices: true,
         canEditInvoices: true,
         canRecordPayments: true,
@@ -161,6 +188,9 @@ export const getFeaturePermissions = (role: UserRole): FeaturePermissions => {
         canEditAppointments: true,
         canViewTreatments: true,
         canEditTreatments: true,
+        canViewPrescriptions: true,
+        canEditPrescriptions: true,
+        canViewMedicines: true,
         canViewReports: true,
       };
     case "receptionist":

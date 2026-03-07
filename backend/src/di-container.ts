@@ -6,6 +6,8 @@ import { DepartmentRepository } from "./repositories/department.repository.js";
 import { TreatmentRepository } from "./repositories/treatment.repository.js";
 import { InvoiceRepository } from "./repositories/invoice.repository.js";
 import { ActivityLogRepository } from "./repositories/activity-log.repository.js";
+import { MedicineRepository } from "./repositories/medicine.repository.js";
+import { PrescriptionRepository } from "./repositories/prescription.repository.js";
 import { AuthService } from "./services/auth.service.js";
 import { PatientService } from "./services/patient.service.js";
 import { AppointmentService } from "./services/appointment.service.js";
@@ -14,6 +16,8 @@ import { DepartmentService } from "./services/department.service.js";
 import { TreatmentService } from "./services/treatment.service.js";
 import { InvoiceService } from "./services/invoice.service.js";
 import { UserService } from "./services/user.service.js";
+import { MedicineService } from "./services/medicine.service.js";
+import { PrescriptionService } from "./services/prescription.service.js";
 import { AuthController } from "./controllers/auth.controller.js";
 import { PatientController } from "./controllers/patient.controller.js";
 import { AppointmentController } from "./controllers/appointment.controller.js";
@@ -22,6 +26,8 @@ import { DepartmentController } from "./controllers/department.controller.js";
 import { TreatmentController } from "./controllers/treatment.controller.js";
 import { InvoiceController } from "./controllers/invoice.controller.js";
 import { UserController } from "./controllers/user.controller.js";
+import { MedicineController } from "./controllers/medicine.controller.js";
+import { PrescriptionController } from "./controllers/prescription.controller.js";
 
 class Container {
   private instances = new Map<string, any>();
@@ -83,6 +89,14 @@ container.singleton(
   "activityLogRepository",
   () => new ActivityLogRepository(container.resolve("db"))
 );
+container.singleton(
+  "medicineRepository",
+  () => new MedicineRepository(container.resolve("db"))
+);
+container.singleton(
+  "prescriptionRepository",
+  () => new PrescriptionRepository(container.resolve("db"))
+);
 
 // Register services
 container.singleton(
@@ -117,6 +131,14 @@ container.singleton(
   "userService",
   () => new UserService(container.resolve("userRepository"))
 );
+container.singleton(
+  "medicineService",
+  () => new MedicineService(container.resolve("medicineRepository"))
+);
+container.singleton(
+  "prescriptionService",
+  () => new PrescriptionService(container.resolve("prescriptionRepository"))
+);
 
 // Register controllers
 container.register(
@@ -150,4 +172,12 @@ container.register(
 container.register(
   "userController",
   () => new UserController(container.resolve("userService"))
+);
+container.register(
+  "medicineController",
+  () => new MedicineController(container.resolve("medicineService"))
+);
+container.register(
+  "prescriptionController",
+  () => new PrescriptionController(container.resolve("prescriptionService"))
 );

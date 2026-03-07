@@ -15,48 +15,6 @@ import {
 import { sql } from "drizzle-orm";
 
 // ============================================
-// TENANTS TABLE
-// ============================================
-export const tenants = pgTable("tenants", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  name: varchar("name", { length: 255 }).notNull(),
-  slug: varchar("slug", { length: 100 }).notNull().unique(),
-
-  // Contact info
-  email: varchar("email", { length: 255 }).notNull(),
-  phone: varchar("phone", { length: 50 }),
-  address: text("address"),
-
-  // Branding
-  logoUrl: text("logo_url"),
-  faviconUrl: text("favicon_url"),
-  primaryColor: varchar("primary_color", { length: 7 }).default("#3b82f6"),
-  secondaryColor: varchar("secondary_color", { length: 7 }).default("#10b981"),
-  customCss: text("custom_css"),
-
-  // Features and settings (JSONB)
-  features: jsonb("features").default({}),
-  settings: jsonb("settings").default({}),
-
-  // Subscription
-  subscriptionPlan: varchar("subscription_plan", { length: 50 }).default(
-    "basic"
-  ),
-  subscriptionStatus: varchar("subscription_status", { length: 50 }).default(
-    "trial"
-  ),
-  trialEndsAt: timestamp("trial_ends_at"),
-  subscriptionEndsAt: timestamp("subscription_ends_at"),
-
-  // Status
-  isActive: boolean("is_active").default(true),
-
-  // Timestamps
-  createdAt: timestamp("created_at").defaultNow(),
-  updatedAt: timestamp("updated_at").defaultNow(),
-});
-
-// ============================================
 // DEPARTMENTS TABLE (Declared before users to avoid circular reference)
 // ============================================
 export const departments = pgTable("departments", {
@@ -66,9 +24,6 @@ export const departments = pgTable("departments", {
   headDoctorId: uuid("head_doctor_id"), // Will add reference later
   color: varchar("color", { length: 7 }).default("#3b82f6"),
   isActive: boolean("is_active").default(true),
-
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
 
   // Timestamps
   createdAt: timestamp("created_at").defaultNow(),
@@ -95,35 +50,13 @@ export const users = pgTable("users", {
   isActive: boolean("is_active").default(true),
   lastLoginAt: timestamp("last_login_at"),
 
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
-  isSuperAdmin: boolean("is_super_admin").default(false),
+  // Doctor-specific fields (from migration 018)
+  registrationNumber: varchar("registration_number", { length: 50 }),
 
   // Timestamps
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
-
-// ============================================
-// TENANT ADMINS TABLE
-// ============================================
-export const tenantAdmins = pgTable(
-  "tenant_admins",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    tenantId: uuid("tenant_id")
-      .notNull()
-      .references(() => tenants.id, { onDelete: "cascade" }),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    role: varchar("role", { length: 50 }).default("owner"),
-    createdAt: timestamp("created_at").defaultNow(),
-  },
-  (table) => ({
-    uniqueTenantUser: unique().on(table.tenantId, table.userId),
-  })
-);
 
 // ============================================
 // PATIENTS TABLE
@@ -166,9 +99,6 @@ export const patients = pgTable("patients", {
   // Audit
   createdBy: uuid("created_by").references(() => users.id),
 
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
-
   // Timestamps
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -196,9 +126,6 @@ export const appointments = pgTable("appointments", {
   // Details
   reason: text("reason").notNull(),
   notes: text("notes"),
-
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
 
   // Timestamps
   createdAt: timestamp("created_at").defaultNow(),
@@ -242,9 +169,6 @@ export const treatments = pgTable("treatments", {
   notes: text("notes"),
   followUpRequired: boolean("follow_up_required").default(false),
   followUpDate: date("follow_up_date"),
-
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
 
   // Timestamps
   createdAt: timestamp("created_at").defaultNow(),
@@ -309,9 +233,6 @@ export const invoices = pgTable("invoices", {
   // Audit
   createdBy: uuid("created_by").references(() => users.id),
 
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
-
   // Timestamps
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -335,9 +256,6 @@ export const invoiceItems = pgTable("invoice_items", {
   total: decimal("total", { precision: 10, scale: 2 }).generatedAlwaysAs(
     sql`quantity * unit_price`
   ),
-
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
 
   // Timestamp
   createdAt: timestamp("created_at").defaultNow(),
@@ -379,9 +297,6 @@ export const communicationLogs = pgTable("communication_logs", {
   // Audit
   createdBy: uuid("created_by").references(() => users.id),
 
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
-
   // Timestamp
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -408,9 +323,6 @@ export const activityLogs = pgTable("activity_logs", {
   ipAddress: varchar("ip_address", { length: 45 }),
   userAgent: text("user_agent"),
 
-  // Multi-tenancy (from migration 014)
-  tenantId: uuid("tenant_id").references(() => tenants.id),
-
   // Timestamp
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -428,5 +340,69 @@ export const features = pgTable("features", {
   isAddon: boolean("is_addon").default(false),
   sortOrder: integer("sort_order").default(0),
   isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// ============================================
+// MEDICINES TABLE (Master List)
+// ============================================
+export const medicines = pgTable("medicines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: varchar("name", { length: 255 }).notNull(),
+  genericName: varchar("generic_name", { length: 255 }),
+  category: varchar("category", { length: 100 }),
+  form: varchar("form", { length: 50 }).default("tablet"),
+  isActive: boolean("is_active").default(true),
+
+  // Timestamps
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// ============================================
+// PRESCRIPTIONS TABLE
+// ============================================
+export const prescriptions = pgTable("prescriptions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  prescriptionNumber: varchar("prescription_number", { length: 50 }).unique(),
+  patientId: uuid("patient_id")
+    .notNull()
+    .references(() => patients.id, { onDelete: "cascade" }),
+  doctorId: uuid("doctor_id")
+    .notNull()
+    .references(() => users.id),
+  treatmentId: uuid("treatment_id").references(() => treatments.id),
+  treatmentName: varchar("treatment_name", { length: 255 }).notNull(),
+  diagnosis: text("diagnosis"),
+  prescriptionDate: date("prescription_date")
+    .notNull()
+    .default(sql`CURRENT_DATE`),
+  notes: text("notes"),
+
+  // Timestamps
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// ============================================
+// PRESCRIPTION MEDICINES TABLE (Junction)
+// ============================================
+export const prescriptionMedicines = pgTable("prescription_medicines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  prescriptionId: uuid("prescription_id")
+    .notNull()
+    .references(() => prescriptions.id, { onDelete: "cascade" }),
+  medicineId: uuid("medicine_id").references(() => medicines.id),
+  medicineName: varchar("medicine_name", { length: 255 }).notNull(),
+  dosage: varchar("dosage", { length: 100 }).notNull(),
+  morning: boolean("morning").default(false),
+  afternoon: boolean("afternoon").default(false),
+  evening: boolean("evening").default(false),
+  night: boolean("night").default(false),
+  beforeFood: boolean("before_food").default(true),
+  durationDays: integer("duration_days").default(1),
+  instructions: text("instructions"),
+
+  // Timestamp
   createdAt: timestamp("created_at").defaultNow(),
 });

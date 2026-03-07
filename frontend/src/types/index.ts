@@ -7,3 +7,5 @@ export * from "./invoice";
 export * from "./dashboard";
 export * from "./communication";
 export * from "./api";
+export * from "./medicine";
+export * from "./prescription";

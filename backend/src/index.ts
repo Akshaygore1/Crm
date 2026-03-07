@@ -13,6 +13,8 @@ import { createDepartmentRoutes } from "./routes/department.routes.js";
 import { createTreatmentRoutes } from "./routes/treatment.routes.js";
 import { createInvoiceRoutes } from "./routes/invoice.routes.js";
 import { createUserRoutes } from "./routes/user.routes.js";
+import { createMedicineRoutes } from "./routes/medicine.routes.js";
+import { createPrescriptionRoutes } from "./routes/prescription.routes.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { requestLogger } from "./middleware/logger.middleware.js";
 import { closeDatabase } from "./config/database.js";
@@ -85,6 +87,14 @@ app.use(
   createInvoiceRoutes(container.resolve("invoiceController"))
 );
 app.use("/api/users", createUserRoutes(container.resolve("userController")));
+app.use(
+  "/api/medicines",
+  createMedicineRoutes(container.resolve("medicineController"))
+);
+app.use(
+  "/api/prescriptions",
+  createPrescriptionRoutes(container.resolve("prescriptionController"))
+);
 
 // 404 handler
 app.use((_req, res) => {
