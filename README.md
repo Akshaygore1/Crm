@@ -21,6 +21,8 @@ healthcare-crm/
 - 🔐 **JWT Authentication** - Secure login/register with refresh tokens
 - 👥 **Patient Management** - Complete CRUD with search and pagination
 - 📅 **Appointment Scheduling** - Create, update, and manage appointments
+- 📋 **Medicines Management** - Medicine catalog with categories and forms
+- 🏥 **Prescription Management** - Create and manage patient prescriptions
 - 🛡️ **Security** - Helmet, CORS, rate limiting, input validation (Zod)
 - 🏗️ **Architecture** - Layered (Controllers → Services → Repositories)
 - 📊 **Database** - PostgreSQL with Drizzle ORM and type-safe queries
@@ -150,6 +152,24 @@ bun run preview  # Preview production build
 - `PUT /api/appointments/:id` - Update appointment
 - `DELETE /api/appointments/:id` - Cancel appointment
 
+### Medicines
+
+- `GET /api/medicines/categories` - Get medicine categories
+- `GET /api/medicines` - List medicines (searchable, filterable)
+- `GET /api/medicines/:id` - Get medicine by ID
+- `POST /api/medicines` - Create new medicine
+- `PUT /api/medicines/:id` - Update medicine
+- `DELETE /api/medicines/:id` - Delete medicine
+
+### Prescriptions
+
+- `GET /api/prescriptions` - List prescriptions (filterable by patient, doctor, date)
+- `GET /api/prescriptions/:id` - Get prescription by ID
+- `GET /api/prescriptions/patient/:patientId` - Get prescriptions for a patient
+- `POST /api/prescriptions` - Create new prescription
+- `PUT /api/prescriptions/:id` - Update prescription
+- `DELETE /api/prescriptions/:id` - Delete prescription
+
 ### Health Check
 
 - `GET /health` - API health status
@@ -165,6 +185,9 @@ bun run preview  # Preview production build
 - **treatments** - Patient treatment records
 - **invoices** - Billing and invoices
 - **invoice_items** - Invoice line items
+- **medicines** - Medicine catalog with categories and forms
+- **prescriptions** - Patient prescriptions
+- **prescription_medicines** - Junction table for prescription-medicine relationships with dosages
 - **communication_logs** - Patient communication history (planned)
 - **activity_logs** - System activity audit trail
 - **tenants** - Multi-tenancy support
