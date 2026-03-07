@@ -10,7 +10,6 @@ import {
   integer,
   decimal,
   jsonb,
-  unique,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 

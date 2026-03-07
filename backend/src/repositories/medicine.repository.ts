@@ -1,4 +1,4 @@
-import { eq, and, ilike, count } from "drizzle-orm";
+import { eq, and, ilike, count, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { medicines } from "../db/schema.js";
 import type * as schema from "../db/schema.js";
