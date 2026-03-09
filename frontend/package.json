@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "lint": "eslint src/",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "test:e2e": "playwright test --ui --project=chromium"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
@@ -41,12 +42,15 @@
     "zustand": "^5.0.11"
   },
   "devDependencies": {
+    "@playwright/test": "^1.58.2",
     "@tailwindcss/vite": "^4.1.18",
+    "@types/node": "^25.3.5",
     "@types/react": "^18.2.48",
     "@types/react-big-calendar": "^1.16.3",
     "@types/react-dom": "^18.2.18",
     "@vitejs/plugin-react": "^4.2.1",
     "eslint": "^8.56.0",
+    "playwright": "^1.58.2",
     "tailwindcss": "^4.1.18",
     "typescript": "^5.3.3",
     "vite": "^5.0.12"
